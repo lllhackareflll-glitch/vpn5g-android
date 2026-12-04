@@ -88,4 +88,13 @@ class Vpn5gConnectionPersistenceTest {
             Vpn5gConnectionPersistence.failoverGiveUpAction(false),
         )
     }
+
+    @Test
+    fun test_revoke_retakes_persistent_session_only() {
+        // v1.1.36 (item 8b): a revoke retakes the tunnel while a
+        // persistent session is on; after a manual disconnect
+        // (flag already false) it ends the session for good.
+        assertTrue(Vpn5gConnectionPersistence.shouldRetakeAfterRevoke(true))
+        assertFalse(Vpn5gConnectionPersistence.shouldRetakeAfterRevoke(false))
+    }
 }

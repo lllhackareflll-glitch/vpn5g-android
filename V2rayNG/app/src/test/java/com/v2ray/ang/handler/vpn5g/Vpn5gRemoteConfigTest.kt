@@ -124,4 +124,37 @@ class Vpn5gRemoteConfigTest {
         )
         assertTrue(methods.all { it.url != null || it.walletAddress != null })
     }
+
+    @Test
+    fun test_profile_links_parse() {
+        // v1.1.36: bot-published Profile links ride `profile_links`.
+        val json = """
+            {
+              "profile_links": [
+                {"id": "site", "label_fa": "وب‌سایت", "url": "https://vpn5g.surge.sh", "icon": "globe", "coming_soon": false},
+                {"id": "turkbot", "label_fa": "ایجنت TurkBot", "url": null, "icon": "bot", "coming_soon": true}
+              ]
+            }
+        """.trimIndent()
+        val config = Vpn5gRemoteConfig.parseForTest(json)
+        assertNotNull(config)
+        val links = config?.profile_links
+        assertEquals(2, links?.size)
+        assertEquals("وب‌سایت", links?.get(0)?.label_fa)
+        assertEquals("https://vpn5g.surge.sh", links?.get(0)?.url)
+        assertEquals("globe", links?.get(0)?.icon)
+        assertEquals(false, links?.get(0)?.coming_soon)
+        assertEquals("ایجنت TurkBot", links?.get(1)?.label_fa)
+        assertNull(links?.get(1)?.url)
+        assertEquals(true, links?.get(1)?.coming_soon)
+    }
+
+    @Test
+    fun test_profile_links_absent_is_null() {
+        // v1.1.36: an old config without the field parses fine and
+        // carries null — the app renders the hardcoded fallback.
+        val config = Vpn5gRemoteConfig.parseForTest("{}")
+        assertNotNull(config)
+        assertNull(config?.profile_links)
+    }
 }

@@ -122,6 +122,7 @@ import com.v2ray.ang.handler.vpn5g.PromoCodeRemote
 import com.v2ray.ang.handler.vpn5g.SubscriptionPlanRemote
 import com.v2ray.ang.handler.vpn5g.SubscriptionStatusRemote
 import com.v2ray.ang.handler.vpn5g.Vpn5gAds
+import com.v2ray.ang.handler.vpn5g.Vpn5gAlwaysOnVpn
 import com.v2ray.ang.handler.vpn5g.Vpn5gAnnouncement
 import com.v2ray.ang.handler.vpn5g.Vpn5gAppUpdate
 import com.v2ray.ang.handler.vpn5g.Vpn5gAuthService
@@ -153,6 +154,7 @@ import com.v2ray.ang.handler.vpn5g.Vpn5gManualServer
 import com.v2ray.ang.handler.vpn5g.Vpn5gNetworkProfile
 import com.v2ray.ang.handler.vpn5g.Vpn5gOtherVpn
 import com.v2ray.ang.handler.vpn5g.Vpn5gOperator
+import com.v2ray.ang.handler.vpn5g.Vpn5gProfileLinkRemote
 import com.v2ray.ang.handler.vpn5g.Vpn5gPromoCodes
 import com.v2ray.ang.handler.vpn5g.Vpn5gRecoveryLink
 import com.v2ray.ang.handler.vpn5g.Vpn5gRemoteCommands
@@ -393,6 +395,17 @@ data class Vpn5gHomeUiState(
     val remoteMessage: Vpn5gRemoteMessageUi? = null,
     /** Remote ad config (v1.1.15): null = no ad config published, no ad. */
     val ads: AdsRemote? = null,
+    /**
+     * Bot-published Profile ("من") links (v1.1.36, item 7): the
+     * About links column renders from this list when non-empty;
+     * empty = the hardcoded fallback (channel, bot, bot support,
+     * online support). Published by the bot in app_config.json.
+     */
+    val profileLinks: List<Vpn5gProfileLinkRemote> = emptyList(),
+    /** Always-on VPN status (v1.1.36, item 8): true = this app is
+     * the system's always-on VPN, false = it is not, null = the
+     * status could not be read (never a false on/off). */
+    val alwaysOnVpn: Boolean? = null,
     /** Interstitial ad currently on screen, or null (v1.1.15). */
     val interstitialAd: Vpn5gAds.InterstitialAdUi? = null,
     /** Expanded locked-country group keys in Premium (v1.1.15); persisted. */
@@ -1521,6 +1534,7 @@ class Vpn5gHomeViewModel(application: Application) : AndroidViewModel(applicatio
                     notice = cached.notice,
                     announcement = visibleAnnouncement(cached),
                     ads = cached.ads,
+                    profileLinks = cached.profile_links.orEmpty(),
                     promoCodes = cached.codes,
                     plans = cached.plans,
                     paymentGateway = cached.payment_gateway,
@@ -1656,6 +1670,11 @@ class Vpn5gHomeViewModel(application: Application) : AndroidViewModel(applicatio
             it.copy(
                 announcement = visibleAnnouncement(config),
                 ads = config.ads,
+                // v1.1.36: a null list keeps the current links — the
+                // published value replaces, never merges (same rule
+                // as the notice below); an absent field must not
+                // wipe the fallback.
+                profileLinks = config.profile_links ?: it.profileLinks,
                 promoCodes = config.codes,
                 plans = config.plans,
                 paymentGateway = config.payment_gateway,
@@ -1911,6 +1930,7 @@ class Vpn5gHomeViewModel(application: Application) : AndroidViewModel(applicatio
                         notice = result.notice ?: cached.notice,
                         announcement = visibleAnnouncement(cached),
                         ads = cached.ads,
+                        profileLinks = cached.profile_links.orEmpty(),
                         countries = countries,
                         userSubscription = subscription,
                         // v1.1.15 (anti-tamper, H3): a tampered build never
@@ -2541,6 +2561,19 @@ class Vpn5gHomeViewModel(application: Application) : AndroidViewModel(applicatio
         )
         if (active != _uiState.value.otherVpnActive) {
             _uiState.update { it.copy(otherVpnActive = active) }
+        }
+    }
+
+    /**
+     * Always-on VPN status (v1.1.36, item 8c): re-read on every
+     * return to the foreground, so the drawer row is current after
+     * the user toggles it in system settings. The read never
+     * throws — unknown stays null (never a false on/off).
+     */
+    fun refreshAlwaysOnVpnStatus() {
+        val status = Vpn5gAlwaysOnVpn.isAlwaysOnVpn(getApplication<Application>())
+        if (status != _uiState.value.alwaysOnVpn) {
+            _uiState.update { it.copy(alwaysOnVpn = status) }
         }
     }
 
@@ -3483,7 +3516,12 @@ class Vpn5gHomeViewModel(application: Application) : AndroidViewModel(applicatio
         val ads = _uiState.value.ads ?: return null
         val hour = java.util.Calendar.getInstance()
             .get(java.util.Calendar.HOUR_OF_DAY)
-        return Vpn5gAds.pickInterstitial(ads, adImpressions.entries, hour)
+        // v1.1.36: a code redeemed on this device never advertises
+        // itself again — the gift ad stops for its own buyer.
+        val redeemed = Vpn5gPromoCodes.redeemedLocally()
+            .map { it.code }
+            .toSet()
+        return Vpn5gAds.pickInterstitial(ads, adImpressions.entries, hour, redeemedCodes = redeemed)
     }
 
     /**
@@ -4510,6 +4548,9 @@ class Vpn5gMainActivity : HelperBaseComponentActivity() {
         // v1.1.29: another VPN may have been started while we were
         // backgrounded — re-check so the Home notice is current.
         viewModel.checkOtherVpn()
+        // v1.1.36 (item 8c): the Always-on row is re-read here too,
+        // so it is current after the user toggles it in Settings.
+        viewModel.refreshAlwaysOnVpnStatus()
         // v1.1.22 (fix #4): the subscription status and the locks must
         // never be stale after a return to the app — refresh them
         // (debounced inside; the server row is best-effort).
@@ -4819,6 +4860,35 @@ class Vpn5gMainActivity : HelperBaseComponentActivity() {
                     onOpenServerSelect = {
                         closeDrawerAndNavigate(Vpn5gDestination.SERVER_SELECT)
                     },
+                    // v1.1.36 (item 4): Instagram Safe Mode lives in
+                    // the drawer too now — same ViewModel state as Profile.
+                    onSetInstagramSafeMode = { enabled ->
+                        viewModel.setInstagramSafeMode(enabled)
+                    },
+                    onSelectInstagramSafeCountry = { code ->
+                        viewModel.setInstagramSafeCountry(code)
+                    },
+                    // v1.1.36 (item 8c): Always-on VPN — the system
+                    // settings screen, where the per-app gear holds
+                    // the Always-on toggle. Never crashes when the
+                    // screen is missing on an OEM build.
+                    onOpenVpnSettings = {
+                        drawerScope.launch { drawerState.close() }
+                        runCatching {
+                            startActivity(Vpn5gAlwaysOnVpn.settingsIntent())
+                        }.onFailure { e ->
+                            LogUtil.e(
+                                AppConfig.TAG,
+                                "Cannot open system VPN settings",
+                                e,
+                            )
+                            Toast.makeText(
+                                this@Vpn5gMainActivity,
+                                R.string.toast_system_vpn_settings_unavailable,
+                                Toast.LENGTH_SHORT,
+                            ).show()
+                        }
+                    },
                 )
             },
         ) {
@@ -5016,6 +5086,16 @@ class Vpn5gMainActivity : HelperBaseComponentActivity() {
                             },
                             onSelectInstagramSafeCountry = { code ->
                                 viewModel.setInstagramSafeCountry(code)
+                            },
+                            // v1.1.36 (item 7): a coming-soon Profile
+                            // link shows the brief «به‌زودی» state —
+                            // never a URL, never a crash.
+                            onComingSoon = {
+                                Toast.makeText(
+                                    this@Vpn5gMainActivity,
+                                    getString(R.string.vpn5g_premium_coming_soon),
+                                    Toast.LENGTH_SHORT,
+                                ).show()
                             },
                         )
                         Vpn5gDestination.AUTH -> Vpn5gAuthScreen(

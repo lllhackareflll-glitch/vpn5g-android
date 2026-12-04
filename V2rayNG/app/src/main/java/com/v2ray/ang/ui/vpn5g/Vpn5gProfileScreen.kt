@@ -77,6 +77,8 @@ fun Vpn5gProfileScreen(
     onSetInstagramSafeMode: (Boolean) -> Unit,
     /** Instagram Safe Mode fixed-country pick (v1.1.34). */
     onSelectInstagramSafeCountry: (String) -> Unit,
+    /** Coming-soon tap (v1.1.36): a remote link with coming_soon=true. */
+    onComingSoon: () -> Unit = {},
 ) {
     var entered by remember { mutableStateOf(false) }
     // Section expansion is transient presentation state only (v1.1.5
@@ -485,42 +487,80 @@ fun Vpn5gProfileScreen(
             }
         }
         // About links (v1.1.5 §6, labels renamed 2026-11-23 by Aref's
-        // order): exactly three buttons, exactly these names, in this
-        // order — no extra text, address or description under them.
-        // The version lines below are app info, not link descriptions.
+        // order; remote-driven v1.1.36, item 7): the bot publishes
+        // the list in app_config.json `profile_links` — the admin
+        // adds / edits / deletes links from the Telegram bot without
+        // an app update, and the website / TurkBot Agent / AI buttons
+        // (item 3) arrive as entries in that list (TurkBot/AI with
+        // coming_soon=true, no URL yet). When the remote list is
+        // absent/empty, the four hardcoded links below render
+        // exactly as before (channel, bot, bot support, online
+        // support) — no extra text, address or description under
+        // them. The version lines below are app info, not link
+        // descriptions. A coming-soon entry shows the «به‌زودی»
+        // badge and never opens a URL.
         Vpn5gStaggeredItem(index = 7, visible = entered) {
             Column(modifier = Modifier.fillMaxWidth()) {
                 Spacer(Modifier.height(8.dp))
+                val remoteLinks = state.profileLinks.mapNotNull { entry ->
+                    val label = entry.label_fa?.trim().orEmpty()
+                    if (label.isEmpty()) return@mapNotNull null
+                    val comingSoon = entry.coming_soon == true
+                    val url = entry.url?.trim().takeIf { !it.isNullOrBlank() }
+                    if (!comingSoon && url == null) return@mapNotNull null
+                    ProfileLinkUi(label, entry.icon?.trim().orEmpty(), url, comingSoon)
+                }
+                val links = if (remoteLinks.isNotEmpty()) {
+                    remoteLinks
+                } else {
+                    listOf(
+                        ProfileLinkUi(
+                            stringResource(R.string.vpn5g_link_channel),
+                            "channel", CHANNEL_URL, false,
+                        ),
+                        ProfileLinkUi(
+                            stringResource(R.string.vpn5g_link_bot),
+                            "bot", BOT_URL, false,
+                        ),
+                        // v1.1.29 (Aref's order): «پشتیبانی آنلاین» is his
+                        // own account (button below); the bot entry stays
+                        // as «پشتیبانی ربات» so the two are distinct.
+                        // v1.1.14: support goes DIRECTLY to the bot's support
+                        // section (start=support). Bot membership cannot be
+                        // verified app-side — the bot handles it.
+                        ProfileLinkUi(
+                            stringResource(R.string.vpn5g_link_support_bot),
+                            "support", SUPPORT_BOT_URL, false,
+                        ),
+                        // v1.1.28 (Aref's order): his personal Telegram
+                        // account next to the bot support entry — "هم" (also),
+                        // the bot entry above stays. v1.1.29: label is plain
+                        // «پشتیبانی آنلاین» (no @handle on the button).
+                        ProfileLinkUi(
+                            stringResource(R.string.vpn5g_link_support_telegram),
+                            "support", SUPPORT_URL, false,
+                        ),
+                    )
+                }
                 // Channel / Bot / Support as neomorphism buttons (v1.1.2).
-                NeuLinkButton(
-                    label = stringResource(R.string.vpn5g_link_channel),
-                    onClick = { onOpenUrl(CHANNEL_URL) },
-                ) { Vpn5gChannelIcon(color = Vpn5gTeal, size = 22.dp) }
-                Spacer(Modifier.height(12.dp))
-                NeuLinkButton(
-                    label = stringResource(R.string.vpn5g_link_bot),
-                    onClick = { onOpenUrl(BOT_URL) },
-                ) { Vpn5gBotIcon(color = Vpn5gTeal, size = 22.dp) }
-                Spacer(Modifier.height(12.dp))
-                NeuLinkButton(
-                    // v1.1.29 (Aref's order): «پشتیبانی آنلاین» is his
-                    // own account (button below); the bot entry stays
-                    // as «پشتیبانی ربات» so the two are distinct.
-                    label = stringResource(R.string.vpn5g_link_support_bot),
-                    // v1.1.14: support goes DIRECTLY to the bot's support
-                    // section (start=support). Bot membership cannot be
-                    // verified app-side — the bot handles it.
-                    onClick = { onOpenUrl(SUPPORT_BOT_URL) },
-                ) { Vpn5gSupportIcon(color = Vpn5gTeal, size = 22.dp) }
-                Spacer(Modifier.height(12.dp))
-                // v1.1.28 (Aref's order): his personal Telegram
-                // account next to the bot support entry — "هم" (also),
-                // the bot entry above stays. v1.1.29: label is plain
-                // «پشتیبانی آنلاین» (no @handle on the button).
-                NeuLinkButton(
-                    label = stringResource(R.string.vpn5g_link_support_telegram),
-                    onClick = { onOpenUrl(SUPPORT_URL) },
-                ) { Vpn5gSupportIcon(color = Vpn5gTeal, size = 22.dp) }
+                links.forEachIndexed { index, link ->
+                    if (index > 0) Spacer(Modifier.height(12.dp))
+                    NeuLinkButton(
+                        label = link.label,
+                        badge = if (link.comingSoon) {
+                            stringResource(R.string.vpn5g_premium_coming_soon)
+                        } else {
+                            null
+                        },
+                        onClick = {
+                            if (link.comingSoon) {
+                                onComingSoon()
+                            } else {
+                                link.url?.let { onOpenUrl(it) }
+                            }
+                        },
+                    ) { ProfileLinkIcon(link.iconKind) }
+                }
                 Spacer(Modifier.height(8.dp))
                 Text(
                     text = stringResource(
@@ -729,6 +769,8 @@ private fun Vpn5gStatCard(label: String, value: String, modifier: Modifier = Mod
 @Composable
 private fun NeuLinkButton(
     label: String,
+    /** Optional gold «به‌زودی» pill after the label (v1.1.36, item 7). */
+    badge: String? = null,
     onClick: () -> Unit,
     icon: @Composable () -> Unit = {},
 ) {
@@ -775,6 +817,46 @@ private fun NeuLinkButton(
                 fontSize = 16.sp,
                 fontWeight = FontWeight.Bold,
             )
+            if (badge != null) {
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    text = badge,
+                    color = Color.Black,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(50.dp))
+                        .background(Vpn5gGold)
+                        .padding(horizontal = 8.dp, vertical = 2.dp),
+                )
+            }
         }
+    }
+}
+
+/**
+ * One About link as rendered (v1.1.36, item 7): a remote entry
+ * from [Vpn5gHomeUiState.profileLinks], or one of the four
+ * hardcoded fallback links. [iconKind] selects the icon
+ * ("channel" | "bot" | "support" | "globe" | "gift" | "help");
+ * [comingSoon] shows the «به‌زودی» badge and never opens a URL.
+ */
+private data class ProfileLinkUi(
+    val label: String,
+    val iconKind: String,
+    val url: String?,
+    val comingSoon: Boolean,
+)
+
+/** Icon for a Profile link kind (v1.1.36, item 7): unknown kinds fall back to the globe. */
+@Composable
+private fun ProfileLinkIcon(iconKind: String) {
+    when (iconKind.lowercase()) {
+        "channel" -> Vpn5gChannelIcon(color = Vpn5gTeal, size = 22.dp)
+        "bot" -> Vpn5gBotIcon(color = Vpn5gTeal, size = 22.dp)
+        "support" -> Vpn5gSupportIcon(color = Vpn5gTeal, size = 22.dp)
+        "gift" -> Vpn5gGiftIcon(color = Vpn5gTeal, size = 22.dp)
+        "help" -> Vpn5gHelpIcon(color = Vpn5gTeal, size = 22.dp)
+        else -> Vpn5gGlobeIcon(color = Vpn5gTeal, size = 22.dp)
     }
 }

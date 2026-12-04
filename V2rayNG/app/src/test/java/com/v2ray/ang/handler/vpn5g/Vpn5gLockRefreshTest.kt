@@ -64,16 +64,31 @@ class Vpn5gLockRefreshTest {
     }
 
     @Test
-    fun test_failed_servers_never_filled() {
+    fun test_failed_servers_never_filled_for_gift() {
         // Ping -1 (failed the real test) and 0 (no ping) are never
-        // filled in, in any paid tier.
+        // filled in for the GIFT tier.
         val servers = listOf(
             server("v1", 40L, true),
             server("dead", -1L, false),
             server("zero", 0L, false),
         )
-        assertEquals(setOf("v1"), Vpn5gSync.freeGuidsFor(servers, Vpn5gTier.SUBSCRIBER))
         assertEquals(setOf("v1"), Vpn5gSync.freeGuidsFor(servers, Vpn5gTier.GIFT))
+    }
+
+    @Test
+    fun test_subscriber_unlocks_unmeasured_and_failed_servers() {
+        // v1.1.36: a subscriber's lock follows the tier, not the
+        // ping — unmeasured (0) and failed (-1) servers are in the
+        // pool too. The auto picker still deprioritises them.
+        val servers = listOf(
+            server("v1", 40L, true),
+            server("dead", -1L, false),
+            server("zero", 0L, false),
+        )
+        assertEquals(
+            setOf("v1", "dead", "zero"),
+            Vpn5gSync.freeGuidsFor(servers, Vpn5gTier.SUBSCRIBER),
+        )
     }
 
     @Test

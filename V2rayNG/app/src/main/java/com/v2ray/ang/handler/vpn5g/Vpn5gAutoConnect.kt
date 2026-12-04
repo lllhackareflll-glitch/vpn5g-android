@@ -223,8 +223,9 @@ object Vpn5gAutoConnect {
      *
      * The [Vpn5gServerUi.isFree] flag IS the tier pool (see
      * Vpn5gSync.freeGuidsFor): top-20 for FREE, top-100 for GIFT,
-     * the whole pinged pool for SUBSCRIBER — so a subscriber's
-     * unlocked servers carry isFree = true and must be pickable.
+     * the whole pool for SUBSCRIBER (v1.1.36: ping-less servers
+     * included) — so a subscriber's unlocked servers carry
+     * isFree = true and must be pickable.
      *
      * Pick order (v1.1.23):
      *  1. Real through-the-proxy ping inside the tier pool, fastest
@@ -423,7 +424,9 @@ object Vpn5gManualServer {
         NOT_FOUND,
         /** The picked server is no longer in the free tier. */
         NOT_FREE,
-        /** The picked server has no measured ping. */
+        /** The picked server failed the real probe (ping withdrawn
+         * to -1). Unmeasured servers (ping 0) are NOT refused since
+         * v1.1.36 — the connect chain verifies the tunnel. */
         NO_PING,
         /** The picked server failed tunnel verification within the TTL. */
         FAILED_RECENTLY,
@@ -445,7 +448,14 @@ object Vpn5gManualServer {
         // it is free-eligible (build-time verified) and the connect
         // chain verifies the tunnel — a manual tap on it must work
         // like a tap on a real-pinged server.
-        if (server.pingMillis <= 0 && !server.isSeed) return Resolution(null, Problem.NO_PING)
+        // v1.1.36: the same holds for ANY free server with no ping
+        // yet (ping 0, never probed) — a subscriber's whole pool
+        // includes unmeasured servers, and the tunnel verification
+        // + failover are the judge. Only a PROVEN-dead server
+        // (ping -1, failed the real probe) is still refused here.
+        // (A seed is never ping-negative by construction, so no
+        // isSeed carve-out is needed anymore.)
+        if (server.pingMillis < 0) return Resolution(null, Problem.NO_PING)
         if (Vpn5gFailedServers.isFailed(failedGuids, manualGuid, nowMs)) {
             return Resolution(null, Problem.FAILED_RECENTLY)
         }

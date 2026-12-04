@@ -50,6 +50,15 @@
          distributed through GitHub releases, not Google Play. -->
     <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+    <!-- v1.1.36 ("اتصال پایدار"): the recents-swipe restart (v1.1.32)
+         needs EXACT alarms on API 31+ — without this declaration
+         AlarmManager.canScheduleExactAlarms() is always false and the
+         restart silently falls back to an inexact alarm that Doze /
+         the restricted standby bucket can defer indefinitely. A
+         normal permission: auto-granted at install when declared;
+         if the user revokes it in Settings the inexact fallback
+         still applies (see TaskRemovedRestart.chooseAlarmKind). -->
+    <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" />
     <!-- v1.1.25: phone-state permission removed (Aref: no Phone
          permission). The per-operator label degrades to "mobile". -->
 

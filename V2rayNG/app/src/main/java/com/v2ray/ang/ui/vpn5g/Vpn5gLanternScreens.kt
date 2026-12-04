@@ -6,6 +6,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -15,6 +16,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
@@ -45,6 +48,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.v2ray.ang.R
+import com.v2ray.ang.handler.vpn5g.Vpn5gCountryGroups
+import com.v2ray.ang.handler.vpn5g.Vpn5gInstagramSafeMode
 import com.v2ray.ang.handler.vpn5g.Vpn5gRouting
 import com.v2ray.ang.handler.vpn5g.Vpn5gRoutingMode
 
@@ -115,6 +120,14 @@ fun Vpn5gDrawerContent(
     onShareApp: () -> Unit = {},
     /** v1.1.30: open the server list («اپ‌های تحریم‌شده» row). */
     onOpenServerSelect: () -> Unit = {},
+    /** Instagram Safe Mode toggle (v1.1.36, item 4): same state +
+     * callbacks as Profile — the toggle lives here too now. */
+    onSetInstagramSafeMode: (Boolean) -> Unit = {},
+    /** Instagram Safe Mode fixed-country pick (v1.1.36, item 4). */
+    onSelectInstagramSafeCountry: (String) -> Unit = {},
+    /** Always-on VPN (v1.1.36, item 8c): opens the system VPN
+     * settings, where the per-app gear holds the Always-on toggle. */
+    onOpenVpnSettings: () -> Unit = {},
 ) {
     var showLanguageDialog by remember { mutableStateOf(false) }
     var showAppearanceDialog by remember { mutableStateOf(false) }
@@ -276,11 +289,94 @@ fun Vpn5gDrawerContent(
                 onClick = onOpenPerAppBypass,
             ) { Vpn5gAppsIcon(color = Vpn5gTeal, size = 22.dp) }
             Vpn5gDrawerDivider()
+            // Instagram Safe Mode (v1.1.36, item 4, Aref's order):
+            // the same toggle as Profile, here in the first section
+            // directly under split-tunneling — same state, same
+            // callbacks, same country picker when enabled.
+            Vpn5gDrawerToggleRow(
+                title = stringResource(R.string.vpn5g_ig_safe_title),
+                subtitle = stringResource(R.string.vpn5g_ig_safe_body),
+                checked = state.igSafeEnabled,
+                onToggle = onSetInstagramSafeMode,
+            ) { Vpn5gGlobeIcon(color = Vpn5gTeal, size = 22.dp) }
+            if (state.igSafeEnabled) {
+                Spacer(Modifier.height(12.dp))
+                Text(
+                    text = stringResource(R.string.vpn5g_ig_safe_country),
+                    color = Vpn5gOnDark,
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.Bold,
+                )
+                Spacer(Modifier.height(8.dp))
+                // Only countries with live servers (and a real
+                // ISO code) can be pinned — same list as Profile.
+                val igCountries = remember(state.countries) {
+                    Vpn5gCountryGroups.groupByCountry(state.countries)
+                        .filter { it.code.isNotBlank() }
+                }
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    igCountries.forEach { group ->
+                        val selected = Vpn5gInstagramSafeMode
+                            .normalizeCode(group.code) ==
+                            Vpn5gInstagramSafeMode
+                                .normalizeCode(state.igSafeCountryCode)
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(20.dp))
+                                .background(
+                                    if (selected) Vpn5gTeal
+                                    else Vpn5gOnDark.copy(alpha = 0.08f)
+                                )
+                                .border(
+                                    1.dp,
+                                    if (selected) Vpn5gTeal
+                                    else Vpn5gOnDark.copy(alpha = 0.18f),
+                                    RoundedCornerShape(20.dp),
+                                )
+                                .selectable(
+                                    selected = selected,
+                                    role = Role.RadioButton,
+                                ) {
+                                    onSelectInstagramSafeCountry(group.code)
+                                }
+                                .padding(horizontal = 12.dp, vertical = 7.dp),
+                        ) {
+                            Text(
+                                text = "${group.flag} ${group.nameFa} (${group.servers.size})",
+                                color = if (selected) Color.White else Vpn5gOnDark,
+                                fontSize = 13.sp,
+                            )
+                        }
+                    }
+                }
+            }
+            Vpn5gDrawerDivider()
             Vpn5gDrawerRow(
                 title = stringResource(R.string.vpn5g_drawer_usage),
                 subtitle = stringResource(R.string.vpn5g_subscription_title),
                 onClick = onOpenMe,
             ) { Vpn5gBoltIcon(color = Vpn5gTeal, size = 22.dp) }
+            Vpn5gDrawerDivider()
+            // Always-on VPN (v1.1.36, item 8c): the OS-level
+            // guarantee that no other VPN can take the tunnel — the
+            // row opens the system VPN settings, where the per-app
+            // gear holds the Always-on + Block-connections toggles.
+            // The status is read from the system, never guessed
+            // (null = unknown).
+            Vpn5gDrawerRow(
+                title = stringResource(R.string.vpn5g_always_on_title),
+                subtitle = stringResource(
+                    when (state.alwaysOnVpn) {
+                        true -> R.string.vpn5g_always_on_on
+                        false -> R.string.vpn5g_always_on_off
+                        null -> R.string.vpn5g_always_on_unknown
+                    }
+                ),
+                onClick = onOpenVpnSettings,
+            ) { Vpn5gLockIcon(color = Vpn5gTeal, size = 22.dp) }
             Vpn5gDrawerDivider()
             // v1.1.30: share-app referral (1 GB gift for both sides).
             Vpn5gDrawerRow(
@@ -416,6 +512,73 @@ fun Vpn5gDrawerContent(
                     Text(stringResource(R.string.vpn5g_close), color = Vpn5gTealLight)
                 }
             },
+        )
+    }
+}
+
+/**
+ * A drawer row with a Switch instead of a chevron (v1.1.36,
+ * item 4): the row is the ONE activation node (toggleable,
+ * Role.Switch) and the Switch itself is display-only, so TalkBack,
+ * touch, Enter, Space and D-pad all toggle the same way — the same
+ * pattern as the dialog RadioButtons above.
+ */
+@Composable
+private fun Vpn5gDrawerToggleRow(
+    title: String,
+    subtitle: String,
+    checked: Boolean,
+    onToggle: (Boolean) -> Unit,
+    leading: @Composable () -> Unit,
+) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .toggleable(
+                value = checked,
+                role = Role.Switch,
+                onClickLabel = title,
+            ) { onToggle(!checked) }
+            .padding(vertical = 8.dp),
+    ) {
+        Box(
+            contentAlignment = Alignment.Center,
+            modifier = Modifier
+                .size(40.dp)
+                .clip(RoundedCornerShape(10.dp))
+                .background(Vpn5gOnDark.copy(alpha = 0.08f)),
+        ) {
+            leading()
+        }
+        Spacer(Modifier.width(12.dp))
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = title,
+                color = Vpn5gOnDark,
+                fontSize = 15.sp,
+                fontWeight = FontWeight.Bold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Text(
+                text = subtitle,
+                color = Vpn5gOnDarkMuted,
+                fontSize = 13.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        Switch(
+            checked = checked,
+            onCheckedChange = null,
+            colors = SwitchDefaults.colors(
+                checkedThumbColor = Color.White,
+                checkedTrackColor = Vpn5gGreen,
+                uncheckedThumbColor = Color.White,
+                uncheckedTrackColor = Vpn5gOnDarkMuted,
+            ),
         )
     }
 }

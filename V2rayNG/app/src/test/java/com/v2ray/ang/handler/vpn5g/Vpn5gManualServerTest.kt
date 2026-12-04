@@ -67,10 +67,23 @@ class Vpn5gManualServerTest {
     }
 
     @Test
-    fun test_pick_without_ping_is_no_ping() {
-        val result = Vpn5gManualServer.resolve(sections, "c", emptyMap(), 1_000_000L)
+    fun test_pick_failed_server_is_no_ping() {
+        // v1.1.36: only a PROVEN-dead server (ping -1) is refused —
+        // an unmeasured free server (ping 0) resolves now.
+        val deadSections = listOf(section(listOf(server("dead", -1L))))
+        val result = Vpn5gManualServer.resolve(deadSections, "dead", emptyMap(), 1_000_000L)
         assertNull(result.server)
         assertEquals(Vpn5gManualServer.Problem.NO_PING, result.problem)
+    }
+
+    @Test
+    fun test_pick_without_ping_resolves() {
+        // v1.1.36: server "c" (ping 0, free, never probed) resolves —
+        // the connect chain verifies the tunnel.
+        val result = Vpn5gManualServer.resolve(sections, "c", emptyMap(), 1_000_000L)
+        assertNotNull(result.server)
+        assertEquals("c", result.server?.guid)
+        assertNull(result.problem)
     }
 
     @Test

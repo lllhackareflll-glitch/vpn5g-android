@@ -54,6 +54,37 @@ data class AppConfigRemote(
      * — see [Vpn5gRemoteCommands].
      */
     val commands: List<RemoteCommandRemote>? = null,
+    /**
+     * Bot-managed Profile ("من") links (v1.1.36, item 7): the About
+     * links column renders from this list, so the admin adds /
+     * edits / deletes links from the Telegram bot without an app
+     * update. Null or empty = the hardcoded fallback (channel,
+     * bot, bot support, online support) renders exactly as today.
+     * Each entry carries its own Persian label — the app never
+     * invents one.
+     */
+    val profile_links: List<Vpn5gProfileLinkRemote>? = null,
+)
+
+/**
+ * One bot-managed Profile link (v1.1.36, item 7), from
+ * app_config.json `profile_links`. All fields nullable with
+ * Gson defaults: an entry missing [label_fa] renders nothing,
+ * an unknown [icon] renders the globe, and a null [url] with
+ * [coming_soon] false is skipped. [coming_soon] entries never
+ * open a URL — tapping one shows the brief "coming soon" state.
+ */
+data class Vpn5gProfileLinkRemote(
+    /** Stable id (admin edits/deletes by this id). */
+    val id: String? = null,
+    /** Persian button label, exactly as the admin typed it. */
+    val label_fa: String? = null,
+    /** Destination URL, or null for a coming-soon entry. */
+    val url: String? = null,
+    /** Icon kind: "channel" | "bot" | "support" | "globe" | "gift" | "help". */
+    val icon: String? = null,
+    /** True = "به‌زودی" badge, no URL, tap shows "coming soon". */
+    val coming_soon: Boolean? = null,
 )
 
 /**

@@ -45,16 +45,37 @@ class CoreVpnService : VpnService(), ServiceControl {
 
     override fun onRevoke() {
         LogUtil.w(AppConfig.TAG, "StartCore-VPN: Permission revoked")
-        // v1.1.29: a revoke means the system handed the tunnel to
-        // another VPN app (only one VpnService can run at a time).
-        // End the persistent session too — otherwise the UI's
-        // persistent reconnect would restart our VPN, revoke
-        // theirs, and the two apps would fight over the tunnel.
-        runCatching {
+        // v1.1.36 (Aref's order — SUPERSEDES the v1.1.29 yield):
+        // a revoke means the system handed the tunnel to another
+        // VPN app (only one VpnService can run at a time) — but a
+        // persistent session (the user never disconnected by hand)
+        // must come back and retake the tunnel. The retake is the
+        // same idempotent alarm restart as a recents swipe
+        // (TaskRemovedRestart: 1 s + 20 s attempts, exact alarm
+        // when allowed) with the 60 s SessionResurrection chain
+        // behind it, so a single dropped start cannot strand the
+        // session. After a manual disconnect the flag is already
+        // false and nothing is scheduled — the app stays closed,
+        // exactly as the exit confirmation promises.
+        // Flap risk (honest): if the other app ALSO retakes on
+        // ITS revoke, the two fight over the tunnel. In practice
+        // other VPN apps yield on revoke (the v1.1.29 behaviour
+        // this replaces), so ours holds the tunnel.
+        val persistent = runCatching {
             com.v2ray.ang.handler.vpn5g.Vpn5gConnectionPersistence
-                .setPersistentConnection(false)
-        }
+                .isPersistentConnection()
+        }.getOrDefault(false)
         stopAllService()
+        if (com.v2ray.ang.handler.vpn5g.Vpn5gConnectionPersistence
+                .shouldRetakeAfterRevoke(persistent)
+        ) {
+            TaskRemovedRestart.scheduleIfPersistent(this, CoreVpnService::class.java)
+        } else {
+            runCatching {
+                com.v2ray.ang.handler.vpn5g.Vpn5gConnectionPersistence
+                    .setPersistentConnection(false)
+            }
+        }
     }
 
 //    override fun onLowMemory() {

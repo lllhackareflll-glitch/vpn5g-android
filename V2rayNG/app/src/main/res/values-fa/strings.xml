@@ -688,6 +688,7 @@
     <string name="vpn5g_no_internet">اینترنت در دسترس نیست؛ اتصال را بررسی کنید</string>
     <string name="vpn5g_loading_servers">در حال دریافت سرورها…</string>
     <string name="vpn5g_free_servers">سرورهای رایگان</string>
+    <string name="vpn5g_available_servers">سرورهای در دسترس</string>
     <string name="vpn5g_auto_server">خودکار</string>
     <string name="vpn5g_auto_connect">اتصال خودکار به بهترین سرور</string>
     <string name="vpn5g_exit_ip">آی‌پی خروجی: %1$s</string>
@@ -753,6 +754,10 @@
     <string name="vpn5g_ig_safe_body">اینستاگرام همیشه از یک کشور ثابت وصل می‌شود تا پیجتان دچار چک‌پوینت و قفل نشود</string>
     <string name="vpn5g_ig_safe_country">کشور ثابت</string>
     <string name="vpn5g_ig_safe_retrying">در حال تلاش برای اتصال به سرورهای %1$s…</string>
+    <string name="vpn5g_always_on_title">VPN همیشه‌روشن</string>
+    <string name="vpn5g_always_on_on">فعال است — سیستم خودش تونل را نگه می‌دارد</string>
+    <string name="vpn5g_always_on_off">خاموش است — برای پایداری بیشتر، از تنظیمات سیستم روشن کنید</string>
+    <string name="vpn5g_always_on_unknown">وضعیت نامشخص — از تنظیمات سیستم بررسی کنید</string>
     <string name="vpn5g_per_app_open">انتخاب برنامه‌ها</string>
     <string name="vpn5g_startup_text_01">در حال بررسی امنیت اتصال...</string>
     <string name="vpn5g_startup_text_02">در حال آماده‌سازی تونل امن...</string>

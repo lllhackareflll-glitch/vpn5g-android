@@ -1043,13 +1043,21 @@ object Vpn5gSync {
 
     /**
      * Which servers are pickable (v1.1.11, gift tier v1.1.14):
-     * subscribers get the whole powerful pool — every server with a
-     * real through-the-proxy ping, fastest first, no 20-config cap;
-     * the GIFT tier gets the [GIFT_SERVER_COUNT] fastest real-pinged
-     * servers; free users get the top [FREE_SERVER_COUNT] only. Pure,
-     * JVM-tested. The "free" flag is what the pickers, the manual
-     * validation and the failover all gate on, so one flag carries the
-     * whole tier benefit.
+     * subscribers get the WHOLE pool — every server, including
+     * unmeasured ones (ping 0, never probed) and failed ones
+     * (ping -1): the lock follows the subscription tier, not the
+     * ping state (v1.1.36, Aref's order — the 12 ping-less servers
+     * stayed VIP-locked for a paying subscriber). The auto picker
+     * still prefers real-pinged servers and never auto-picks a
+     * ping-less one (see Vpn5gAutoConnect.pickCandidates), and a
+     * manual tap on a proven-dead server is still refused
+     * (see Vpn5gManualServer.resolve) — only the VIP lock and the
+     * subscribe dialog go away for subscribers.
+     * The GIFT tier gets the [GIFT_SERVER_COUNT] fastest
+     * real/TCP-pinged servers; free users get the top
+     * [FREE_SERVER_COUNT] only. Pure, JVM-tested. The "free" flag
+     * is what the pickers, the manual validation and the failover
+     * all gate on, so one flag carries the whole tier benefit.
      * v1.1.20: seed servers (build-time verified) count in every tier
      * the same way as in [selectFreeGuids] — a fresh install's pool is
      * the seed until live data replaces it.
@@ -1061,8 +1069,10 @@ object Vpn5gSync {
      * to the tier's count — verified servers always first, so the
      * auto picker still prefers them and the tunnel verification +
      * failover still guard a dead pick. Servers whose ping was
-     * withdrawn (-1, failed the real test) are never filled in. The
-     * FREE tier is unchanged: TCP-only servers are never free.
+     * withdrawn (-1, failed the real test) are never filled in.
+     * The FREE tier is unchanged: TCP-only servers are never free.
+     * v1.1.36: the SUBSCRIBER fill is the whole pool — the fill
+     * lists above only bound the GIFT tier now.
      */
     fun freeGuidsFor(
         servers: List<Vpn5gServerUi>,
@@ -1078,7 +1088,10 @@ object Vpn5gSync {
             .filter { it.guid !in eligibleGuids && !it.hasRealPing && it.pingMillis > 0 }
             .sortedBy { it.pingMillis }
         return when (tier) {
-            Vpn5gSubscriptionStatus.Vpn5gTier.SUBSCRIBER -> (eligible + fill)
+            // v1.1.36: a subscriber uses the whole pool — every
+            // server, pinged or not. The ping only ranks the
+            // auto pick; it never locks a paying user out.
+            Vpn5gSubscriptionStatus.Vpn5gTier.SUBSCRIBER -> servers
                 .map { it.guid }
                 .toSet()
             Vpn5gSubscriptionStatus.Vpn5gTier.GIFT -> (eligible + fill)
@@ -1116,7 +1129,8 @@ object Vpn5gSync {
      * never blocked on DNS. The free tier is the 20 fastest REAL-pinging
      * servers ([selectFreeGuids], v1.1.7); a section is "free" when it holds
      * at least one free server. v1.1.11: a subscriber (cached subscription
-     * active) gets the whole real-pinged pool instead — see [freeGuidsFor].
+     * active) gets the whole pool instead — see [freeGuidsFor]
+     * (v1.1.36: ping-less servers included).
      *
      * v1.1.15 (anti-tamper, H1): [forceFreeTier] forces the FREE pool
      * even when the cached subscription says otherwise. The ViewModel
@@ -1188,8 +1202,9 @@ object Vpn5gSync {
                 )
             )
         }
-        // v1.1.11: subscribers get the whole real-pinged pool (no
-        // 20-config cap); free users get the top 20. The cached
+        // v1.1.11: subscribers get the whole pool (no
+        // 20-config cap, ping-less servers included since v1.1.36);
+        // free users get the top 20. The cached
         // subscription decides — it is refreshed on app start and on
         // connect, and a stale cache can only under-grant, never crash.
         // v1.1.14: the GIFT tier gets the top 50 instead. Servers that

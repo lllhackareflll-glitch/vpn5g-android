@@ -141,6 +141,22 @@ object Vpn5gAds {
     }
 
     /**
+     * True when a user-ad id belongs to a code the user already
+     * redeemed locally (v1.1.36): the ad id ends with the redeemed
+     * code, case-insensitive — the gift ad "gift-332984" matches
+     * code "332984", and an ad id that IS the code matches too. A
+     * blank id or an empty redeemed set never matches. Pure,
+     * JVM-tested.
+     */
+    fun isAdRedeemed(adId: String?, redeemedCodes: Set<String>): Boolean {
+        val id = adId?.trim().orEmpty()
+        if (id.isEmpty() || redeemedCodes.isEmpty()) return false
+        return redeemedCodes.any { code ->
+            code.isNotBlank() && id.endsWith(code.trim(), ignoreCase = true)
+        }
+    }
+
+    /**
      * Whether a user-submitted ad is due right now: approved + enabled,
      * under its total cap, under its per-day cap, and inside one of its
      * hour windows (when windows are published). [hour] is the device
@@ -151,14 +167,22 @@ object Vpn5gAds {
      * counts only impressions from [today] ("yyyy-MM-dd"): a stored
      * count from an earlier day rolls over to 0, so a new day never
      * stays blocked by yesterday's impressions.
+     * v1.1.36: an ad whose code the user already redeemed locally
+     * ([redeemedCodes], from [Vpn5gPromoCodes.redeemedLocally]) is
+     * never due again — a bought gift code must not keep advertising
+     * itself to its own buyer. The match is the ad id ending with
+     * the redeemed code, case-insensitive ("gift-332984" ends with
+     * "332984"); an empty set changes nothing.
      */
     fun isUserAdDue(
         ad: UserAdRemote,
         impressions: AdImpressions,
         hour: Int,
         today: String = java.time.LocalDate.now().toString(),
+        redeemedCodes: Set<String> = emptySet(),
     ): Boolean {
         if (ad.enabled != true || ad.approved != true) return false
+        if (isAdRedeemed(ad.id, redeemedCodes)) return false
         val max = ad.max_impressions
         if (max != null && impressions.total >= max) return false
         val perDay = ad.impressions_per_day
@@ -185,6 +209,7 @@ object Vpn5gAds {
         impressionsById: Map<String, AdImpressions>,
         hour: Int,
         today: String = java.time.LocalDate.now().toString(),
+        redeemedCodes: Set<String> = emptySet(),
     ): InterstitialAdUi? {
         val duration = clampDuration(ads?.interstitial?.duration_seconds)
         val userAd = ads?.user_ads
@@ -194,6 +219,7 @@ object Vpn5gAds {
                     impressionsById[it.id.orEmpty()] ?: AdImpressions(),
                     hour,
                     today,
+                    redeemedCodes,
                 )
             }
             ?.firstOrNull()

@@ -105,6 +105,7 @@
     <string name="vpn5g_no_internet">No internet available; check the connection</string>
     <string name="vpn5g_loading_servers">Getting servers…</string>
     <string name="vpn5g_free_servers">Free servers</string>
+    <string name="vpn5g_available_servers">Available servers</string>
     <string name="vpn5g_auto_server">Auto</string>
     <string name="vpn5g_auto_connect">Auto-connect to the best server</string>
     <string name="vpn5g_exit_ip">Exit IP: %1$s</string>
@@ -170,6 +171,10 @@
     <string name="vpn5g_ig_safe_body">Instagram always connects from one fixed country, so your page never hits checkpoints or locks</string>
     <string name="vpn5g_ig_safe_country">Fixed country</string>
     <string name="vpn5g_ig_safe_retrying">Trying to connect to %1$s servers…</string>
+    <string name="vpn5g_always_on_title">Always-on VPN</string>
+    <string name="vpn5g_always_on_on">On — the system keeps the tunnel itself</string>
+    <string name="vpn5g_always_on_off">Off — turn it on in system settings for a more stable connection</string>
+    <string name="vpn5g_always_on_unknown">Status unknown — check in system settings</string>
     <string name="vpn5g_per_app_open">Choose apps</string>
     <string name="vpn5g_startup_text_01">Checking the security of the connection...</string>
     <string name="vpn5g_startup_text_02">Preparing the secure tunnel...</string>

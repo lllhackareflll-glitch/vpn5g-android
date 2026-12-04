@@ -239,6 +239,66 @@ class Vpn5gAdsTest {
         assertEquals("admin-interstitial", noId?.id)
     }
 
+    // -- Redeemed-ad skip (v1.1.36) -------------------------------------------
+
+    @Test
+    fun test_redeemed_gift_ad_is_never_due() {
+        val gift = userAd(id = "gift-332984")
+        assertTrue(Vpn5gAds.isUserAdDue(gift, Vpn5gAds.AdImpressions(), 10))
+        // Redeemed locally: the same ad is never due again.
+        assertFalse(
+            Vpn5gAds.isUserAdDue(
+                gift, Vpn5gAds.AdImpressions(), 10, redeemedCodes = setOf("332984")
+            )
+        )
+        // Case-insensitive, and the id may BE the code.
+        assertFalse(
+            Vpn5gAds.isUserAdDue(
+                userAd(id = "GIFT-332984"), Vpn5gAds.AdImpressions(), 10,
+                redeemedCodes = setOf("332984"),
+            )
+        )
+        assertFalse(
+            Vpn5gAds.isUserAdDue(
+                userAd(id = "332984"), Vpn5gAds.AdImpressions(), 10,
+                redeemedCodes = setOf("332984"),
+            )
+        )
+        // A different code does not skip it.
+        assertTrue(
+            Vpn5gAds.isUserAdDue(
+                gift, Vpn5gAds.AdImpressions(), 10, redeemedCodes = setOf("123456")
+            )
+        )
+        // An empty redeemed set changes nothing.
+        assertTrue(
+            Vpn5gAds.isUserAdDue(
+                gift, Vpn5gAds.AdImpressions(), 10, redeemedCodes = emptySet()
+            )
+        )
+    }
+
+    @Test
+    fun test_pick_interstitial_skips_redeemed_user_ad() {
+        // The redeemed gift ad is skipped and the admin ad shows.
+        val picked = Vpn5gAds.pickInterstitial(
+            ads(userAds = listOf(userAd(id = "gift-332984"))),
+            emptyMap(),
+            10,
+            redeemedCodes = setOf("332984"),
+        )
+        assertTrue(picked?.isUserAd == false)
+        assertEquals("ad-1", picked?.id)
+        // Without the redemption the gift ad wins.
+        val unredeemed = Vpn5gAds.pickInterstitial(
+            ads(userAds = listOf(userAd(id = "gift-332984"))),
+            emptyMap(),
+            10,
+        )
+        assertTrue(unredeemed?.isUserAd == true)
+        assertEquals("gift-332984", unredeemed?.id)
+    }
+
     @Test
     fun test_record_impression_rolls_per_day_over() {
         val empty = Vpn5gAds.AdImpressionStore()

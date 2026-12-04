@@ -26,6 +26,10 @@ import com.v2ray.ang.handler.vpn5g.Vpn5gConstants.PERSISTENT_RECONNECT_MAX_BACKO
  *    connect chain with exponential backoff ([shouldAutoReconnect] /
  *    [nextBackoffMs]), bounded so a dead network cannot loop forever.
  *    A manual disconnect cancels the pending reconnect immediately.
+ *  - v1.1.36: when the system revokes the tunnel for another VPN app
+ *    ([shouldRetakeAfterRevoke]), a persistent session retakes it
+ *    through the same alarm restart as a recents swipe — only a
+ *    manual disconnect ends the session for good.
  *
  * Honest limit (also in VPN5G_CHANGES.md and the user-visible strings):
  * Android itself can still kill the service in extreme cases — the user
@@ -75,6 +79,17 @@ object Vpn5gConnectionPersistence {
     fun failoverGiveUpAction(isPersistentConnection: Boolean): FailoverGiveUpAction =
         if (isPersistentConnection) FailoverGiveUpAction.PERSISTENT_RECONNECT
         else FailoverGiveUpAction.FAIL
+
+    /**
+     * Whether a revoked tunnel is retaken (v1.1.36, item 8b):
+     * a revoke means the system handed the tunnel to another VPN
+     * app — retake it ONLY while a persistent session is on (the
+     * user never disconnected by hand). After a manual disconnect
+     * the flag is already false, so a revoke then ends the session
+     * for good. Pure, JVM-tested.
+     */
+    fun shouldRetakeAfterRevoke(isPersistentConnection: Boolean): Boolean =
+        isPersistentConnection
 
     /** How many reconnect attempts run before giving up with a clear error. */
     fun maxAttempts(): Int = MAX_PERSISTENT_RECONNECT_ATTEMPTS

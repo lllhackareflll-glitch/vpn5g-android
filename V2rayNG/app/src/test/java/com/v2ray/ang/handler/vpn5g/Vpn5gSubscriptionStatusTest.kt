@@ -281,12 +281,17 @@ class Vpn5gSubscriptionStatusTest {
             // filtered network the verified set can stay tiny, and a
             // paid tier that unlocks nothing is a locked tier. The
             // tunnel verification + failover still guard a dead pick.
-            // A server with no ping at all (g5, 0 ms) stays excluded.
             Vpn5gServerUi("g4", "d", "TR", 10L, false, isFree = false, hasRealPing = false),
+            // v1.1.36 (supersedes the v1.1.22 exclusion below it): a
+            // server with no ping at all (g5, 0 ms) is IN the
+            // subscriber pool now — the lock follows the tier, not
+            // the ping (Aref 2026-12-04: the 12 ping-less servers
+            // stayed VIP-locked for a paying subscriber). The
+            // auto-picker still deprioritises unmeasured servers.
             Vpn5gServerUi("g5", "e", "US", 0L, false, isFree = false, hasRealPing = true),
         )
         assertEquals(
-            setOf("g1", "g2", "g3", "g4"),
+            setOf("g1", "g2", "g3", "g4", "g5"),
             Vpn5gSync.freeGuidsFor(servers, subscriber = true),
         )
         // The FREE tier is unchanged: TCP-only servers are never free.

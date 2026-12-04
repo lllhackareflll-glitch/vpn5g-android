@@ -254,7 +254,17 @@ fun Vpn5gServerSelectScreen(
                             null
                         }
                     Vpn5gExpandableSection(
-                        title = stringResource(R.string.vpn5g_free_servers),
+                        // v1.1.36: for a paying user this row is the
+                        // whole usable pool, not "free" servers — the
+                        // title says so, or the counts read backwards
+                        // ("free 500+ / subscription 12").
+                        title = stringResource(
+                            if (hasActiveSubscription(state)) {
+                                R.string.vpn5g_available_servers
+                            } else {
+                                R.string.vpn5g_free_servers
+                            }
+                        ),
                         subtitle = manualSubtitle,
                         badge = stringResource(R.string.vpn5g_servers_count, freeCount),
                         leading = { Vpn5gBoltIcon(color = Vpn5gTeal, size = 26.dp) },
@@ -336,6 +346,13 @@ fun Vpn5gServerSelectScreen(
                             pickedSection?.servers?.forEach { server ->
                                 val selected = server.guid == state.manualGuid
                                 val hasPing = server.hasRealPing && server.pingMillis > 0
+                                // v1.1.36: a paying user may pick an
+                                // unmeasured server (ping 0) — the
+                                // tunnel verification judges it. A
+                                // proven-dead server (ping -1) stays
+                                // untappable for everyone.
+                                val tappable = hasPing ||
+                                    (hasActiveSubscription(state) && server.pingMillis >= 0)
                                 Row(
                                     verticalAlignment = Alignment.CenterVertically,
                                     modifier = Modifier
@@ -346,7 +363,7 @@ fun Vpn5gServerSelectScreen(
                                             else Color.Transparent
                                         )
                                         .clickable(
-                                            enabled = hasPing,
+                                            enabled = tappable,
                                             role = Role.Button,
                                             onClickLabel = displayCountryName(
                                                 server,
@@ -519,9 +536,20 @@ fun Vpn5gServerSelectScreen(
 
             // Pro upgrade card (v1.1.21, Lantern): gold border + teal
             // button. No prices here — plans live on Premium.
+            // v1.1.36 (fix #3, same swap as home): while ANY
+            // subscription is active the upsell becomes the
+            // subscription details card — this screen was the one
+            // place still showing «ارتقا به نسخه پرو» to subscribers.
             if (searchQuery.isBlank()) {
                 item(key = "premium_banner") {
-                    Vpn5gProUpgradeCard(onOpenPremium = onOpenPremium)
+                    if (hasActiveSubscription(state)) {
+                        Vpn5gSubscriptionDetailsCard(
+                            state = state,
+                            onOpenPremium = onOpenPremium,
+                        )
+                    } else {
+                        Vpn5gProUpgradeCard(onOpenPremium = onOpenPremium)
+                    }
                 }
             }
 
@@ -657,7 +685,11 @@ fun Vpn5gServerSelectScreen(
             // v1.1.14: on the ALL tab the subscription sections come
             // FIRST, then free — and the two floating filter pills
             // (اشتراکی / رایگان, subscription first) narrow the list.
-            if (serverTab == Vpn5gServerTab.ALL) {
+            // v1.1.36: a paying user has nothing locked, so there is
+            // nothing to filter — the pills hide and the ALL tab is
+            // the whole pool (a stale "sub" filter from before the
+            // purchase can never blank the list, either).
+            if (serverTab == Vpn5gServerTab.ALL && !hasActiveSubscription(state)) {
                 item(key = "all_filter_pills") {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -745,13 +777,25 @@ fun Vpn5gServerSelectScreen(
             }
             val ordered = when (serverTab) {
                 Vpn5gServerTab.FREE -> emptyList()
-                Vpn5gServerTab.ALL -> when (allFilter) {
+                // v1.1.36: a paying user has nothing locked — the ALL
+                // tab is the whole pool unlocked, whatever filter was
+                // left over from before the purchase.
+                Vpn5gServerTab.ALL -> if (hasActiveSubscription(state)) {
+                    freeSections.map { it to false }
+                } else when (allFilter) {
                     "sub" -> lockedSections.map { it to true }
                     "free" -> freeSections.map { it to false }
                     else -> lockedSections.map { it to true } +
                         freeSections.map { it to false }
                 }
-                Vpn5gServerTab.SPECIAL -> lockedSections.map { it to true }
+                // v1.1.36: the Pro tab is the paid pool — for a paying
+                // user that is everything usable, unlocked; it must
+                // never be an empty tab for a subscriber.
+                Vpn5gServerTab.SPECIAL -> if (hasActiveSubscription(state)) {
+                    freeSections.map { it to false }
+                } else {
+                    lockedSections.map { it to true }
+                }
                 // v1.1.30: sanction-bypassing countries only, in
                 // failover-priority order. Premium-only (Aref's
                 // order — most features premium): free users see

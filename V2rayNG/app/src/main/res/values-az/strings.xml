@@ -681,6 +681,7 @@
     <string name="vpn5g_no_internet">İnternet yoxdur; bağlantını yoxlayın</string>
     <string name="vpn5g_loading_servers">Serverlər alınır…</string>
     <string name="vpn5g_free_servers">Pulsuz serverlər</string>
+    <string name="vpn5g_available_servers">Əlçatan serverlər</string>
     <string name="vpn5g_auto_server">Avtomatik</string>
     <string name="vpn5g_auto_connect">Ən yaxşı serverə avtomatik qoşul</string>
     <string name="vpn5g_exit_ip">Çıxış IP: %1$s</string>
@@ -746,6 +747,10 @@
     <string name="vpn5g_ig_safe_body">Instagram həmişə bir sabit ölkədən qoşulur ki, səhifəniz yoxlama və kilidlənməyə düşməsin</string>
     <string name="vpn5g_ig_safe_country">Sabit ölkə</string>
     <string name="vpn5g_ig_safe_retrying">%1$s serverlərinə qoşulmağa cəhd edilir…</string>
+    <string name="vpn5g_always_on_title">Həmişə aktiv VPN</string>
+    <string name="vpn5g_always_on_on">Aktivdir — sistem tuneli özü saxlayır</string>
+    <string name="vpn5g_always_on_off">Söndürülüb — daha sabit bağlantı üçün sistem parametrlərində yandırın</string>
+    <string name="vpn5g_always_on_unknown">Status naməlumdur — sistem parametrlərində yoxlayın</string>
     <string name="vpn5g_per_app_open">Tətbiqləri seç</string>
     <string name="vpn5g_startup_text_01">Qoşulmanın təhlükəsizliyi yoxlanılır...</string>
     <string name="vpn5g_startup_text_02">Təhlükəsiz tunel hazırlanır...</string>
