@@ -2,87 +2,109 @@ name: Build 1.1.36 debug APK (fork test build)
 
 on:
   workflow_dispatch:
-  push:
-    branches: [ v1.1.36 ]
-    paths:
-      - 'V2rayNG/app/**'
-      - 'V2rayNG/library/**'
-      - 'V2rayNG/build.gradle.kts'
-      - 'V2rayNG/settings.gradle.kts'
-      - 'V2rayNG/gradle.properties'
-      - 'V2rayNG/gradle/libs.versions.toml'
-      - '.github/workflows/build-1.1.36-debug.yml'
 
 permissions:
   contents: read
 
 jobs:
-  build-debug:
-    name: Build debug APK
+  build:
     runs-on: ubuntu-latest
-    timeout-minutes: 45
 
     steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-        with:
-          submodules: recursive
-          fetch-depth: 0
+    - name: Checkout code
+      uses: actions/checkout@v7
+      with:
+        submodules: 'recursive'
+        fetch-depth: '0'
 
-      - name: Show HEAD
-        run: |
-          git log --oneline -3
-          git submodule status --recursive | head -20
+    - name: Restore VPN 5G icons
+      run: |
+        rm -f V2rayNG/app/src/main/res/mipmap-anydpi-v26/ic_launcher.xml V2rayNG/app/src/main/res/mipmap-anydpi-v26/ic_launcher_round.xml
+        rm -f V2rayNG/app/src/main/res/mipmap-*/ic_launcher_foreground.png
+        for d in hdpi mdpi xhdpi xxhdpi xxxhdpi; do
+          for n in ic_launcher ic_launcher_round; do
+            base64 -d vpn5g-icons/$d-$n.png.b64 > V2rayNG/app/src/main/res/mipmap-$d/$n.png
+          done
+        done
+        ls -l V2rayNG/app/src/main/res/mipmap-*/ic_launcher*.png
 
-      - name: Set up JDK 17
-        uses: actions/setup-java@v4
-        with:
-          distribution: temurin
-          java-version: '17'
+    - name: Setup Android SDK
+      uses: android-actions/setup-android@v4
+      with:
+        log-accepted-android-sdk-licenses: false
+        cmdline-tools-version: '14742923'
+        packages: 'platforms;android-37.0 build-tools;37.0.0 platform-tools'
 
-      - name: Set up Android SDK
-        uses: android-actions/setup-android@v3
+    - name: Install NDK
+      run: |
+        echo "y" | $ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager --channel=0 --install "ndk;30.0.16248370"
+        echo "NDK_HOME=$ANDROID_HOME/ndk/30.0.16248370" >> $GITHUB_ENV
+        sed -i '10i\
+        \
+            ndkVersion = "30.0.16248370"' ${{ github.workspace }}/V2rayNG/app/build.gradle.kts
 
-      - name: Set up Go
-        uses: actions/setup-go@v5
-        with:
-          go-version: '1.24'
+    - name: Restore cached libhevtun
+      id: cache-libhevtun-restore
+      uses: actions/cache/restore@v6
+      with:
+        path: ${{ github.workspace }}/libs
+        key: libhevtun-${{ runner.os }}-${{ env.NDK_HOME }}-${{ hashFiles('.git/modules/hev-socks5-tunnel/HEAD') }}-${{ hashFiles('compile-hevtun.sh') }}
 
-      - name: Accept Android licenses
-        run: yes | sdkmanager --licenses || true
+    - name: Build libhevtun
+      if: steps.cache-libhevtun-restore.outputs.cache-hit != 'true'
+      run: |
+        bash compile-hevtun.sh
 
-      - name: Cache Gradle
-        uses: actions/cache@v4
-        with:
-          path: |
-            ~/.gradle/caches
-            ~/.gradle/wrapper
-          key: gradle-${{ runner.os }}-${{ hashFiles('V2rayNG/gradle/wrapper/gradle-wrapper.properties', 'V2rayNG/gradle/libs.versions.toml') }}
-          restore-keys: |
-            gradle-${{ runner.os }}-
+    - name: Save libhevtun
+      if: steps.cache-libhevtun-restore.outputs.cache-hit != 'true'
+      uses: actions/cache/save@v6
+      with:
+        path: ${{ github.workspace }}/libs
+        key: libhevtun-${{ runner.os }}-${{ env.NDK_HOME }}-${{ hashFiles('.git/modules/hev-socks5-tunnel/HEAD') }}-${{ hashFiles('compile-hevtun.sh') }}
 
-      - name: Cache Go build
-        uses: actions/cache@v4
-        with:
-          path: |
-            ~/.cache/go-build
-            ~/go/pkg/mod
-          key: go-${{ runner.os }}-${{ hashFiles('V2rayNG/app/libs/*.go', 'hev-socks5-tunnel/**/*.go') }}
-          restore-keys: |
-            go-${{ runner.os }}-
+    - name: Copy libhevtun
+      run: |
+        cp -r ${{ github.workspace }}/libs ${{ github.workspace }}/V2rayNG/app
 
-      - name: Run unit tests
-        working-directory: V2rayNG
-        run: ./gradlew testDebugUnitTest --stacktrace
+    - name: Fetch AndroidLibXrayLite tag
+      run: |
+        pushd AndroidLibXrayLite
+        CURRENT_TAG=$(git describe --tags --abbrev=0)
+        echo "Current tag in this repo: $CURRENT_TAG"
+        echo "CURRENT_TAG=$CURRENT_TAG" >> $GITHUB_ENV
+        popd
 
-      - name: Build debug APK
-        working-directory: V2rayNG
-        run: ./gradlew assembleDebug --stacktrace
+    - name: Download libv2ray
+      uses: robinraju/release-downloader@v1.13
+      with:
+        repository: '2dust/AndroidLibXrayLite'
+        tag: ${{ env.CURRENT_TAG }}
+        fileName: 'libv2ray.aar'
+        out-file-path: V2rayNG/app/libs/
 
-      - name: Upload debug APK
-        uses: actions/upload-artifact@v4
-        with:
-          name: vpn5g-1.1.36-debug
-          path: V2rayNG/app/build/outputs/apk/debug/*.apk
-          if-no-files-found: error
-          retention-days: 14
+    - name: Setup Java
+      uses: actions/setup-java@v6.3.0
+      with:
+        distribution: 'temurin'
+        java-version: '21'
+
+    - name: Run unit tests
+      run: |
+        cd ${{ github.workspace }}/V2rayNG
+        echo "sdk.dir=${ANDROID_HOME}" > local.properties
+        chmod 755 gradlew
+        ./gradlew testPlaystoreDebugUnitTest
+
+    - name: Build debug APK
+      run: |
+        cd ${{ github.workspace }}/V2rayNG
+        echo "sdk.dir=${ANDROID_HOME}" > local.properties
+        chmod 755 gradlew
+        ./gradlew assemblePlaystoreDebug
+
+    - name: Upload debug APK
+      uses: actions/upload-artifact@v7
+      if: ${{ success() }}
+      with:
+        name: vpn5g-1.1.36-debug
+        path: ${{ github.workspace }}/V2rayNG/app/build/outputs/apk/playstore/debug/*.apk
