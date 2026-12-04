@@ -9,8 +9,22 @@ package com.v2ray.ang.handler.vpn5g
  * [Vpn5gSync.loadGroupedServers] — never by country, and never invented.
  */
 object Vpn5gConstants {
-    const val LIVE_JSON = "https://taha97kh-vpn5g-app.static.hf.space/live_configs.json"
-    const val SUB_TXT = "https://taha97kh-vpn5g-app.static.hf.space/sub.txt"
+    /**
+     * Live curated list (v1.1.38): moved from Hugging Face to the
+     * same public Supabase bucket as APP_CONFIG — the HF account
+     * (taha97kh) was locked for a ToS violation on 2026-12-03 and
+     * the HF URL has returned 401 since then, so fresh installs
+     * refreshed thin (the 800+ pool was the GitHub repos, slow /
+     * filtered from Iran). The file format is unchanged
+     * ([Vpn5gSync.parseLiveJson] still keys on this constant).
+     */
+    const val LIVE_JSON = "https://atvcpfnnmwguhjvhbbfj.supabase.co/storage/v1/object/public/vpn5g-config/live_configs.json"
+    /**
+     * Plain config-URI list (v1.1.38): same move as [LIVE_JSON] —
+     * the bot publishes sub.txt to the Supabase bucket; the
+     * pipeline ([Vpn5gSync.decodeSubscriptionBody]) is unchanged.
+     */
+    const val SUB_TXT = "https://atvcpfnnmwguhjvhbbfj.supabase.co/storage/v1/object/public/vpn5g-config/sub.txt"
     const val APP_CONFIG = "https://atvcpfnnmwguhjvhbbfj.supabase.co/storage/v1/object/public/vpn5g-config/app_config.json"
 
     /** Primary GitHub source: verified working nodes, auto-updates every 15 min. */
@@ -130,7 +144,7 @@ object Vpn5gConstants {
     /**
      * Large GitHub files: only a spread of [GITHUB_SOURCE_PING_CAP]
      * lines is ping-tested per refresh (see Vpn5gSync.refresh).
-     * The HF lists are small and always fully ping-tested.
+     * The Supabase live lists are small and always fully ping-tested.
      */
     val CAPPED_SOURCES = setOf(
         GITHUB_SOURCE_1,

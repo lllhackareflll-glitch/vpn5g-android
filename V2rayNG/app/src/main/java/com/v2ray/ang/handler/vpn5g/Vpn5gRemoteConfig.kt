@@ -33,6 +33,7 @@ object Vpn5gRemoteConfig {
         subscription_status = null,
         announcement = null,
         profile_links = null,
+        menu_items = null,
     )
 
     fun cached(): AppConfigRemote {

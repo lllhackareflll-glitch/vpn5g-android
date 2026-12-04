@@ -54,6 +54,7 @@ import com.v2ray.ang.handler.vpn5g.Vpn5gConstants.SUPPORT_BOT_URL
 import com.v2ray.ang.handler.vpn5g.Vpn5gConstants.SUPPORT_URL
 import com.v2ray.ang.handler.vpn5g.Vpn5gCountryGroups
 import com.v2ray.ang.handler.vpn5g.Vpn5gInstagramSafeMode
+import com.v2ray.ang.handler.vpn5g.Vpn5gMenuItems
 import com.v2ray.ang.handler.vpn5g.Vpn5gPlans
 import com.v2ray.ang.handler.vpn5g.Vpn5gSubscriptionStatus
 import com.v2ray.ang.handler.vpn5g.Vpn5gVolume
@@ -492,7 +493,10 @@ fun Vpn5gProfileScreen(
         // adds / edits / deletes links from the Telegram bot without
         // an app update, and the website / TurkBot Agent / AI buttons
         // (item 3) arrive as entries in that list (TurkBot/AI with
-        // coming_soon=true, no URL yet). When the remote list is
+        // coming_soon=true, no URL yet). v1.1.38: `menu_items` with
+        // placement=profile append after the legacy list (deduped by
+        // id, see Vpn5gMenuItems.mergedProfileLinks) — the 7
+        // published links keep their order. When the merged list is
         // absent/empty, the four hardcoded links below render
         // exactly as before (channel, bot, bot support, online
         // support) — no extra text, address or description under
@@ -502,7 +506,10 @@ fun Vpn5gProfileScreen(
         Vpn5gStaggeredItem(index = 7, visible = entered) {
             Column(modifier = Modifier.fillMaxWidth()) {
                 Spacer(Modifier.height(8.dp))
-                val remoteLinks = state.profileLinks.mapNotNull { entry ->
+                val mergedLinks = Vpn5gMenuItems.mergedProfileLinks(
+                    state.profileLinks, state.menuItems,
+                )
+                val remoteLinks = mergedLinks.mapNotNull { entry ->
                     val label = entry.label_fa?.trim().orEmpty()
                     if (label.isEmpty()) return@mapNotNull null
                     val comingSoon = entry.coming_soon == true

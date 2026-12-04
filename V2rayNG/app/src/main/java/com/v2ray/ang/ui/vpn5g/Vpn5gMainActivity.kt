@@ -155,6 +155,8 @@ import com.v2ray.ang.handler.vpn5g.Vpn5gFailedServers
 import com.v2ray.ang.handler.vpn5g.Vpn5gGeoIp
 import com.v2ray.ang.handler.vpn5g.Vpn5gHealthScore
 import com.v2ray.ang.handler.vpn5g.Vpn5gManualServer
+import com.v2ray.ang.handler.vpn5g.Vpn5gMenuItemRemote
+import com.v2ray.ang.handler.vpn5g.Vpn5gMenuItems
 import com.v2ray.ang.handler.vpn5g.Vpn5gNetworkProfile
 import com.v2ray.ang.handler.vpn5g.Vpn5gOtherVpn
 import com.v2ray.ang.handler.vpn5g.Vpn5gOperator
@@ -406,6 +408,14 @@ data class Vpn5gHomeUiState(
      * online support). Published by the bot in app_config.json.
      */
     val profileLinks: List<Vpn5gProfileLinkRemote> = emptyList(),
+    /**
+     * Bot-published remote menu items (v1.1.38): app_config.json
+     * `menu_items` — each item renders on its [Vpn5gMenuItemRemote.placement]
+     * ("profile" | "home" | "drawer"); an empty list renders
+     * nothing anywhere. The legacy [profileLinks] keep working
+     * unchanged (see [Vpn5gMenuItems.mergedProfileLinks]).
+     */
+    val menuItems: List<Vpn5gMenuItemRemote> = emptyList(),
     /** Always-on VPN status (v1.1.36, item 8): true = this app is
      * the system's always-on VPN, false = it is not, null = the
      * status could not be read (never a false on/off). */
@@ -1539,6 +1549,7 @@ class Vpn5gHomeViewModel(application: Application) : AndroidViewModel(applicatio
                     announcement = visibleAnnouncement(cached),
                     ads = cached.ads,
                     profileLinks = cached.profile_links.orEmpty(),
+                    menuItems = cached.menu_items.orEmpty(),
                     promoCodes = cached.codes,
                     plans = cached.plans,
                     paymentGateway = cached.payment_gateway,
@@ -1679,6 +1690,8 @@ class Vpn5gHomeViewModel(application: Application) : AndroidViewModel(applicatio
                 // as the notice below); an absent field must not
                 // wipe the fallback.
                 profileLinks = config.profile_links ?: it.profileLinks,
+                // v1.1.38: same rule for remote menu items.
+                menuItems = config.menu_items ?: it.menuItems,
                 promoCodes = config.codes,
                 plans = config.plans,
                 paymentGateway = config.payment_gateway,
@@ -1935,6 +1948,7 @@ class Vpn5gHomeViewModel(application: Application) : AndroidViewModel(applicatio
                         announcement = visibleAnnouncement(cached),
                         ads = cached.ads,
                         profileLinks = cached.profile_links.orEmpty(),
+                        menuItems = cached.menu_items.orEmpty(),
                         countries = countries,
                         userSubscription = subscription,
                         // v1.1.15 (anti-tamper, H3): a tampered build never
@@ -4893,6 +4907,21 @@ class Vpn5gMainActivity : HelperBaseComponentActivity() {
                             ).show()
                         }
                     },
+                    // v1.1.38: remote menu items in the drawer — close
+                    // the drawer first, then open the URL / show
+                    // «به‌زودی» (same toast as the Profile links).
+                    onOpenUrl = { url ->
+                        drawerScope.launch { drawerState.close() }
+                        Utils.openUri(this@Vpn5gMainActivity, url)
+                    },
+                    onComingSoon = {
+                        drawerScope.launch { drawerState.close() }
+                        Toast.makeText(
+                            this@Vpn5gMainActivity,
+                            getString(R.string.vpn5g_premium_coming_soon),
+                            Toast.LENGTH_SHORT,
+                        ).show()
+                    },
                 )
             },
         ) {
@@ -4979,6 +5008,16 @@ class Vpn5gMainActivity : HelperBaseComponentActivity() {
                             },
                             onSelectInstagramSafeCountry = { code ->
                                 viewModel.setInstagramSafeCountry(code)
+                            },
+                            // v1.1.38: a coming-soon home menu item
+                            // shows the brief «به‌زودی» state — the
+                            // same toast as the Profile links.
+                            onComingSoon = {
+                                Toast.makeText(
+                                    this@Vpn5gMainActivity,
+                                    getString(R.string.vpn5g_premium_coming_soon),
+                                    Toast.LENGTH_SHORT,
+                                ).show()
                             },
                         )
                         // v1.1.21: the server list moved out of home
@@ -5821,6 +5860,9 @@ fun Vpn5gHomeScreen(
     onSetInstagramSafeMode: (Boolean) -> Unit = {},
     /** Instagram Safe Mode fixed-country pick (v1.1.37). */
     onSelectInstagramSafeCountry: (String) -> Unit = {},
+    /** Remote menu item (v1.1.38): a coming-soon home item shows
+     * the brief «به‌زودی» state — never a URL, never a crash. */
+    onComingSoon: () -> Unit = {},
 ) {
     var entered by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) { entered = true }
@@ -6484,6 +6526,22 @@ fun Vpn5gHomeScreen(
                         fontSize = 14.sp,
                         textAlign = TextAlign.Center,
                         modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+            }
+
+            // Remote menu items (v1.1.38): admin-published links /
+            // buttons for the home surface — nothing renders when
+            // the list is empty, so older configs are unaffected.
+            val homeMenuItems = Vpn5gMenuItems.forPlacement(
+                state.menuItems, Vpn5gMenuItems.PLACEMENT_HOME,
+            )
+            if (homeMenuItems.isNotEmpty()) {
+                item {
+                    Vpn5gMenuItemsSection(
+                        items = homeMenuItems,
+                        onOpenUrl = onOpenUrl,
+                        onComingSoon = onComingSoon,
                     )
                 }
             }

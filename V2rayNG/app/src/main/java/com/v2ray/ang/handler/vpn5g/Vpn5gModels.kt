@@ -64,6 +64,15 @@ data class AppConfigRemote(
      * invents one.
      */
     val profile_links: List<Vpn5gProfileLinkRemote>? = null,
+    /**
+     * Bot-managed menu items (v1.1.38, Aref's order: adding a menu
+     * item / link must NOT need a new APK — only big changes need
+     * a version): the general form of [profile_links], with a
+     * [Vpn5gMenuItemRemote.placement] per item ("profile" | "home"
+     * | "drawer"). Null or empty = no remote menu items anywhere.
+     * See [Vpn5gMenuItems] for the placement + visibility rules.
+     */
+    val menu_items: List<Vpn5gMenuItemRemote>? = null,
 )
 
 /**
@@ -86,6 +95,103 @@ data class Vpn5gProfileLinkRemote(
     /** True = "به‌زودی" badge, no URL, tap shows "coming soon". */
     val coming_soon: Boolean? = null,
 )
+
+/**
+ * One bot-managed menu item (v1.1.38), from app_config.json
+ * `menu_items`. All fields nullable with Gson defaults: an entry
+ * missing [label_fa] renders nothing, an unknown [icon] renders
+ * the globe, and a null [url] with [coming_soon] false is skipped.
+ * [coming_soon] entries never open a URL — tapping one shows the
+ * brief "coming soon" state. [placement] is "profile" | "home" |
+ * "drawer"; a missing or unknown value means "profile", so an
+ * item the admin forgot to place still shows up in «من» instead
+ * of vanishing.
+ */
+data class Vpn5gMenuItemRemote(
+    /** Stable id (admin edits/deletes by this id). */
+    val id: String? = null,
+    /** Persian button label, exactly as the admin typed it. */
+    val label_fa: String? = null,
+    /** Destination URL, or null for a coming-soon entry. */
+    val url: String? = null,
+    /** Icon kind: "channel" | "bot" | "support" | "globe" | "gift" | "help". */
+    val icon: String? = null,
+    /** True = "به‌زودی" badge, no URL, tap shows "coming soon". */
+    val coming_soon: Boolean? = null,
+    /** Where the item renders: "profile" | "home" | "drawer". */
+    val placement: String? = null,
+)
+
+/**
+ * Pure placement + visibility rules for [Vpn5gMenuItemRemote]
+ * (v1.1.38). `profile_links` is the legacy list and behaves as
+ * profile-placement items: [mergedProfileLinks] appends the
+ * profile menu items after it (deduped by id, so a future
+ * bot-side migration of the same link into both keys never
+ * renders it twice). JVM-tested in Vpn5gMenuItemsTest.
+ */
+object Vpn5gMenuItems {
+    const val PLACEMENT_PROFILE = "profile"
+    const val PLACEMENT_HOME = "home"
+    const val PLACEMENT_DRAWER = "drawer"
+
+    /** Normalized placement: "home" | "drawer", anything else = "profile". Pure. */
+    fun placementOf(item: Vpn5gMenuItemRemote?): String {
+        return when (item?.placement?.trim()?.lowercase()) {
+            PLACEMENT_HOME -> PLACEMENT_HOME
+            PLACEMENT_DRAWER -> PLACEMENT_DRAWER
+            else -> PLACEMENT_PROFILE
+        }
+    }
+
+    /** True when the item may render: a label, and a URL or a coming-soon flag. Pure. */
+    fun isVisible(item: Vpn5gMenuItemRemote?): Boolean {
+        if (item == null) return false
+        if (item.label_fa.isNullOrBlank()) return false
+        if (item.coming_soon == true) return true
+        return !item.url.isNullOrBlank()
+    }
+
+    /** Visible items for one placement, in published order. Pure. */
+    fun forPlacement(
+        items: List<Vpn5gMenuItemRemote>?,
+        placement: String,
+    ): List<Vpn5gMenuItemRemote> {
+        if (items.isNullOrEmpty()) return emptyList()
+        return items.filter { isVisible(it) && placementOf(it) == placement }
+    }
+
+    /** Converts one menu item to the legacy profile-link shape. Pure. */
+    fun toProfileLink(item: Vpn5gMenuItemRemote): Vpn5gProfileLinkRemote {
+        return Vpn5gProfileLinkRemote(
+            id = item.id,
+            label_fa = item.label_fa,
+            url = item.url,
+            icon = item.icon,
+            coming_soon = item.coming_soon,
+        )
+    }
+
+    /**
+     * The full Profile («من») links list: the legacy
+     * [profileLinks] first, then the profile-placement menu
+     * items — skipping a menu item whose non-blank id already
+     * appears in [profileLinks]. Pure.
+     */
+    fun mergedProfileLinks(
+        profileLinks: List<Vpn5gProfileLinkRemote>,
+        menuItems: List<Vpn5gMenuItemRemote>?,
+    ): List<Vpn5gProfileLinkRemote> {
+        val knownIds = profileLinks.mapNotNull { it.id?.trim().takeIf { id -> id.isNotBlank() } }.toSet()
+        val extra = forPlacement(menuItems, PLACEMENT_PROFILE)
+            .filter { item ->
+                val id = item.id?.trim().orEmpty()
+                id.isBlank() || id !in knownIds
+            }
+            .map { toProfileLink(it) }
+        return profileLinks + extra
+    }
+}
 
 /**
  * One remote command from app_config.json (v1.1.26, contract v1).

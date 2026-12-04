@@ -51,6 +51,8 @@ import androidx.compose.ui.unit.sp
 import com.v2ray.ang.R
 import com.v2ray.ang.handler.vpn5g.Vpn5gCountryGroups
 import com.v2ray.ang.handler.vpn5g.Vpn5gInstagramSafeMode
+import com.v2ray.ang.handler.vpn5g.Vpn5gMenuItemRemote
+import com.v2ray.ang.handler.vpn5g.Vpn5gMenuItems
 import com.v2ray.ang.handler.vpn5g.Vpn5gRouting
 import com.v2ray.ang.handler.vpn5g.Vpn5gRoutingMode
 
@@ -129,6 +131,11 @@ fun Vpn5gDrawerContent(
     /** Always-on VPN (v1.1.36, item 8c): opens the system VPN
      * settings, where the per-app gear holds the Always-on toggle. */
     onOpenVpnSettings: () -> Unit = {},
+    /** Remote menu items (v1.1.38): open a drawer item's URL. */
+    onOpenUrl: (String) -> Unit = {},
+    /** Remote menu items (v1.1.38): a coming-soon drawer item
+     * shows the brief «به‌زودی» state. */
+    onComingSoon: () -> Unit = {},
 ) {
     var showLanguageDialog by remember { mutableStateOf(false) }
     var showAppearanceDialog by remember { mutableStateOf(false) }
@@ -420,6 +427,18 @@ fun Vpn5gDrawerContent(
                 onClick = onOpenMe,
             ) { Vpn5gHomeIcon(color = Vpn5gTeal, size = 22.dp) }
         }
+        // Remote menu items (v1.1.38): admin-published drawer
+        // links/buttons — nothing renders when the list is empty.
+        val drawerMenuItems = Vpn5gMenuItems.forPlacement(
+            state.menuItems, Vpn5gMenuItems.PLACEMENT_DRAWER,
+        )
+        if (drawerMenuItems.isNotEmpty()) {
+            Vpn5gMenuItemsSection(
+                items = drawerMenuItems,
+                onOpenUrl = onOpenUrl,
+                onComingSoon = onComingSoon,
+            )
+        }
         Vpn5gFooter()
     }
 
@@ -640,6 +659,94 @@ private fun Vpn5gDrawerDivider() {
         color = Vpn5gCardBorder,
         modifier = Modifier.padding(vertical = 4.dp),
     )
+}
+
+/**
+ * Remote menu items (v1.1.38): admin-published links/buttons for
+ * one surface (home or drawer), rendered as icon + label rows in a
+ * glass card with an optional gold «به‌زودی» badge. Callers pass
+ * only visible items ([Vpn5gMenuItems.forPlacement]) — the list is
+ * never empty here. Each row is the ONE activation node (clickable,
+ * Role.Button, onClickLabel = the label): the icon is decorative
+ * and the badge is plain text, so TalkBack, touch, Enter, Space
+ * and D-pad all invoke the same action. A coming-soon row never
+ * opens a URL. No raw URL is ever displayed.
+ */
+@Composable
+fun Vpn5gMenuItemsSection(
+    items: List<Vpn5gMenuItemRemote>,
+    onOpenUrl: (String) -> Unit,
+    onComingSoon: () -> Unit,
+) {
+    Vpn5gGlassCard(modifier = Modifier.fillMaxWidth()) {
+        items.forEachIndexed { index, item ->
+            if (index > 0) Vpn5gDrawerDivider()
+            val label = item.label_fa?.trim().orEmpty()
+            val comingSoon = item.coming_soon == true
+            val url = item.url?.trim().takeIf { !it.isNullOrBlank() }
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(12.dp))
+                    .clickable(role = Role.Button, onClickLabel = label) {
+                        if (comingSoon) {
+                            onComingSoon()
+                        } else {
+                            url?.let { onOpenUrl(it) }
+                        }
+                    }
+                    .padding(vertical = 8.dp),
+            ) {
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier
+                        .size(40.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(Vpn5gOnDark.copy(alpha = 0.08f)),
+                ) {
+                    Vpn5gMenuItemIcon(item.icon?.trim().orEmpty())
+                }
+                Spacer(Modifier.width(12.dp))
+                Text(
+                    text = label,
+                    color = Vpn5gOnDark,
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                )
+                if (comingSoon) {
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        text = stringResource(R.string.vpn5g_premium_coming_soon),
+                        color = Color.Black,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(50.dp))
+                            .background(Vpn5gGold)
+                            .padding(horizontal = 8.dp, vertical = 2.dp),
+                    )
+                }
+            }
+        }
+    }
+}
+
+/** Icon for a remote menu item kind (v1.1.38): same six kinds as
+ * the Profile links; unknown kinds fall back to the globe. */
+@Composable
+private fun Vpn5gMenuItemIcon(iconKind: String) {
+    when (iconKind.lowercase()) {
+        "channel" -> Vpn5gChannelIcon(color = Vpn5gTeal, size = 22.dp)
+        "bot" -> Vpn5gBotIcon(color = Vpn5gTeal, size = 22.dp)
+        "support" -> Vpn5gSupportIcon(color = Vpn5gTeal, size = 22.dp)
+        "gift" -> Vpn5gGiftIcon(color = Vpn5gTeal, size = 22.dp)
+        "help" -> Vpn5gHelpIcon(color = Vpn5gTeal, size = 22.dp)
+        else -> Vpn5gGlobeIcon(color = Vpn5gTeal, size = 22.dp)
+    }
 }
 
 /**
