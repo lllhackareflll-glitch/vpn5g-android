@@ -42,8 +42,11 @@ data class GithubRelease(
 object Vpn5gAppUpdate {
 
     /** Latest-release endpoint for the public repo (no auth needed). */
+    // Fork-only branch: the signed release lives in the fork, so the
+    // in-app updater must point at the fork's releases, not Taha's.
+    // (PR #2 stays clean for Taha with the upstream URL.)
     const val RELEASES_LATEST_URL =
-        "https://api.github.com/repos/taha97kh/vpn5g-android/releases/latest"
+        "https://api.github.com/repos/lllhackareflll-glitch/vpn5g-android/releases/latest"
 
     /** The update check runs at most this often (once per day). */
     const val UPDATE_CHECK_INTERVAL_MS = 24L * 60L * 60L * 1000L
