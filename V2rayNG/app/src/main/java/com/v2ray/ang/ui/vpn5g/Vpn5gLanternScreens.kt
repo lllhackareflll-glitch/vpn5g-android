@@ -3,7 +3,6 @@ package com.v2ray.ang.ui.vpn5g
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -540,12 +539,9 @@ private fun Vpn5gDrawerToggleRow(
             .clip(RoundedCornerShape(12.dp))
             .toggleable(
                 value = checked,
+                onValueChange = { onToggle(!checked) },
                 role = Role.Switch,
-                onClickLabel = title,
-                interactionSource = remember { MutableInteractionSource() },
-                // No ripple: the Switch state change is the press feedback.
-                indication = null,
-            ) { onToggle(!checked) }
+            )
             .padding(vertical = 8.dp),
     ) {
         Box(
