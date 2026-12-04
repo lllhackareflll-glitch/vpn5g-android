@@ -543,6 +543,8 @@ private fun Vpn5gDrawerToggleRow(
                 role = Role.Switch,
                 onClickLabel = title,
                 interactionSource = remember { MutableInteractionSource() },
+                // No ripple: the Switch state change is the press feedback.
+                indication = null,
             ) { onToggle(!checked) }
             .padding(vertical = 8.dp),
     ) {
