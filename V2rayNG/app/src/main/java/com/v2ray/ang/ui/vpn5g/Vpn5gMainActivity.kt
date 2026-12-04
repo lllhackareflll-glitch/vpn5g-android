@@ -35,6 +35,7 @@ import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -44,6 +45,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
@@ -51,6 +53,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -133,6 +136,7 @@ import com.v2ray.ang.handler.vpn5g.Vpn5gConnectMode
 import com.v2ray.ang.handler.vpn5g.Vpn5gConnectState
 import com.v2ray.ang.handler.vpn5g.Vpn5gConnectionPersistence
 import com.v2ray.ang.handler.vpn5g.Vpn5gConstants
+import com.v2ray.ang.handler.vpn5g.Vpn5gCountryGroups
 import com.v2ray.ang.handler.vpn5g.Vpn5gConstants.BOT_URL
 import com.v2ray.ang.handler.vpn5g.Vpn5gConstants.SUPPORT_URL
 import com.v2ray.ang.handler.vpn5g.Vpn5gConstants.CONFIG_SCHEMES
@@ -4967,6 +4971,15 @@ class Vpn5gMainActivity : HelperBaseComponentActivity() {
                                 }
                             },
                             onDismissCrashReport = { viewModel.dismissCrashReport() },
+                            // v1.1.37: Instagram Safe Mode toggle + country
+                            // pick on the home card — same ViewModel
+                            // state as Profile and the drawer.
+                            onSetInstagramSafeMode = { enabled ->
+                                viewModel.setInstagramSafeMode(enabled)
+                            },
+                            onSelectInstagramSafeCountry = { code ->
+                                viewModel.setInstagramSafeCountry(code)
+                            },
                         )
                         // v1.1.21: the server list moved out of home
                         // into its own Lantern-style screen.
@@ -5802,6 +5815,12 @@ fun Vpn5gHomeScreen(
     /** Crash report from an earlier run (v1.1.16): share / dismiss. */
     onShareCrashReport: () -> Unit = {},
     onDismissCrashReport: () -> Unit = {},
+    /** Instagram Safe Mode (v1.1.37): the toggle lives on the home
+     * card too now, under split-tunneling — same ViewModel state as
+     * Profile and the drawer. */
+    onSetInstagramSafeMode: (Boolean) -> Unit = {},
+    /** Instagram Safe Mode fixed-country pick (v1.1.37). */
+    onSelectInstagramSafeCountry: (String) -> Unit = {},
 ) {
     var entered by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) { entered = true }
@@ -6127,6 +6146,71 @@ fun Vpn5gHomeScreen(
                                 Vpn5gAppsIcon(color = Vpn5gTeal, size = 24.dp)
                             },
                         )
+                        // Instagram Safe Mode (v1.1.37, Aref's order):
+                        // the same toggle as the drawer, here on the home
+                        // card directly under split-tunneling — same state,
+                        // same callbacks, same country picker when enabled.
+                        Vpn5gDrawerToggleRow(
+                            title = stringResource(R.string.vpn5g_ig_safe_title),
+                            subtitle = stringResource(R.string.vpn5g_ig_safe_body),
+                            checked = state.igSafeEnabled,
+                            onToggle = onSetInstagramSafeMode,
+                        ) { Vpn5gGlobeIcon(color = Vpn5gTeal, size = 22.dp) }
+                        if (state.igSafeEnabled) {
+                            Spacer(Modifier.height(12.dp))
+                            Text(
+                                text = stringResource(R.string.vpn5g_ig_safe_country),
+                                color = Vpn5gOnDark,
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.Bold,
+                            )
+                            Spacer(Modifier.height(8.dp))
+                            // Only countries with live servers (and a real
+                            // ISO code) can be pinned — same list as
+                            // Profile and the drawer.
+                            val igCountries = remember(state.countries) {
+                                Vpn5gCountryGroups.groupByCountry(state.countries)
+                                    .filter { it.code.isNotBlank() }
+                            }
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                igCountries.forEach { group ->
+                                    val selected = Vpn5gInstagramSafeMode
+                                        .normalizeCode(group.code) ==
+                                        Vpn5gInstagramSafeMode
+                                            .normalizeCode(state.igSafeCountryCode)
+                                    Box(
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(20.dp))
+                                            .background(
+                                                if (selected) Vpn5gTeal
+                                                else Vpn5gOnDark.copy(alpha = 0.08f)
+                                            )
+                                            .border(
+                                                1.dp,
+                                                if (selected) Vpn5gTeal
+                                                else Vpn5gOnDark.copy(alpha = 0.18f),
+                                                RoundedCornerShape(20.dp),
+                                            )
+                                            .selectable(
+                                                selected = selected,
+                                                role = Role.RadioButton,
+                                            ) {
+                                                onSelectInstagramSafeCountry(group.code)
+                                            }
+                                            .padding(horizontal = 12.dp, vertical = 7.dp),
+                                    ) {
+                                        Text(
+                                            text = "${group.flag} ${group.nameFa} (${group.servers.size})",
+                                            color = if (selected) Color.White else Vpn5gOnDark,
+                                            fontSize = 13.sp,
+                                        )
+                                    }
+                                }
+                            }
+                        }
                         // Session footer (v1.1.11/1.1.14): subscribers
                         // have no 30-minute timer; the gift tier shows
                         // its remaining hours; free shows the countdown.

@@ -525,7 +525,10 @@ fun Vpn5gDrawerContent(
  * pattern as the dialog RadioButtons above.
  */
 @Composable
-private fun Vpn5gDrawerToggleRow(
+/** One toggle row (drawer + home card share it): the Row is the single
+ * activation node (toggleable), the Switch is display-only. */
+@Composable
+fun Vpn5gDrawerToggleRow(
     title: String,
     subtitle: String,
     checked: Boolean,
