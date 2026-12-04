@@ -1,0 +1,88 @@
+name: Build 1.1.36 debug APK (fork test build)
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [ v1.1.36 ]
+    paths:
+      - 'V2rayNG/app/**'
+      - 'V2rayNG/library/**'
+      - 'V2rayNG/build.gradle.kts'
+      - 'V2rayNG/settings.gradle.kts'
+      - 'V2rayNG/gradle.properties'
+      - 'V2rayNG/gradle/libs.versions.toml'
+      - '.github/workflows/build-1.1.36-debug.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  build-debug:
+    name: Build debug APK
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+          fetch-depth: 0
+
+      - name: Show HEAD
+        run: |
+          git log --oneline -3
+          git submodule status --recursive | head -20
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: '1.24'
+
+      - name: Accept Android licenses
+        run: yes | sdkmanager --licenses || true
+
+      - name: Cache Gradle
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: gradle-${{ runner.os }}-${{ hashFiles('V2rayNG/gradle/wrapper/gradle-wrapper.properties', 'V2rayNG/gradle/libs.versions.toml') }}
+          restore-keys: |
+            gradle-${{ runner.os }}-
+
+      - name: Cache Go build
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cache/go-build
+            ~/go/pkg/mod
+          key: go-${{ runner.os }}-${{ hashFiles('V2rayNG/app/libs/*.go', 'hev-socks5-tunnel/**/*.go') }}
+          restore-keys: |
+            go-${{ runner.os }}-
+
+      - name: Run unit tests
+        working-directory: V2rayNG
+        run: ./gradlew testDebugUnitTest --stacktrace
+
+      - name: Build debug APK
+        working-directory: V2rayNG
+        run: ./gradlew assembleDebug --stacktrace
+
+      - name: Upload debug APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: vpn5g-1.1.36-debug
+          path: V2rayNG/app/build/outputs/apk/debug/*.apk
+          if-no-files-found: error
+          retention-days: 14
