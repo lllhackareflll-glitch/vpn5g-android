@@ -522,11 +522,9 @@ fun Vpn5gDrawerContent(
  * item 4): the row is the ONE activation node (toggleable,
  * Role.Switch) and the Switch itself is display-only, so TalkBack,
  * touch, Enter, Space and D-pad all toggle the same way — the same
- * pattern as the dialog RadioButtons above.
+ * pattern as the dialog RadioButtons above. Shared by the drawer
+ * and the home card (v1.1.37).
  */
-@Composable
-/** One toggle row (drawer + home card share it): the Row is the single
- * activation node (toggleable), the Switch is display-only. */
 @Composable
 fun Vpn5gDrawerToggleRow(
     title: String,
