@@ -14,7 +14,7 @@ import java.security.MessageDigest
  *
  * What it does:
  *  - verifies this APK's own signing certificate at startup against
- *    the fixed release key ([EXPECTED_CERT_SHA256]). A repacked build
+ *    the accepted release keys ([EXPECTED_CERT_SHA256S]). A repacked build
  *    (different key) fails the check: privileged features are refused
  *    and the app falls back to the free tier, with a warning — never a
  *    crash. Debug builds are always treated as verified (they use the
@@ -34,13 +34,20 @@ import java.security.MessageDigest
 object Vpn5gTamperCheck {
 
     /**
-     * SHA-256 of the signing certificate of every release APK signed
-     * with the fixed vpn5g key (v1.1.4+, verified from the released
-     * APKs). A PUBLIC certificate fingerprint, not a secret — it only
-     * proves which key signed the APK.
+     * SHA-256 fingerprints of the signing certificates of release APKs.
+     * A PUBLIC certificate fingerprint, not a secret — it only proves
+     * which key signed the APK. Two keys are accepted:
+     *  - the original release key (v1.1.4+, verified from the released
+     *    APKs) — builds signed by Taha;
+     *  - the self-signed release key (fork builds, v1.1.36+) — builds
+     *    signed by the maintainer's own key.
+     * Any other key fails the check: privileged features are refused
+     * and the app falls back to the free tier.
      */
-    const val EXPECTED_CERT_SHA256 =
-        "18b790ccd20900d46353170b8b00492d734d39a12b96399816f97d7db259cde7"
+    val EXPECTED_CERT_SHA256S = setOf(
+        "18b790ccd20900d46353170b8b00492d734d39a12b96399816f97d7db259cde7",
+        "32420bd0bc7be0dd341bdd030dca88dc3c059f454500bb97be2e5dfe55e689a7",
+    )
 
     /** Known su / superuser paths (soft signal only). */
     private val ROOT_PATHS = listOf(
@@ -59,10 +66,10 @@ object Vpn5gTamperCheck {
         return digest.joinToString("") { "%02x".format(it) }
     }
 
-    /** True when [actualSha256] is the expected release-key fingerprint. Pure. */
+    /** True when [actualSha256] is one of the expected release-key fingerprints. Pure. */
     fun signatureMatches(actualSha256: String?): Boolean {
         if (actualSha256.isNullOrBlank()) return false
-        return actualSha256.trim().lowercase() == EXPECTED_CERT_SHA256
+        return actualSha256.trim().lowercase() in EXPECTED_CERT_SHA256S
     }
 
     /**

@@ -30,13 +30,16 @@ class Vpn5gTamperCheckTest {
     }
 
     @Test
-    fun test_signature_matches_expected_key_only() {
-        val expected = "18b790ccd20900d46353170b8b00492d734d39a12b96399816f97d7db259cde7"
-        assertTrue(Vpn5gTamperCheck.signatureMatches(expected))
+    fun test_signature_matches_either_release_key() {
+        val original = "18b790ccd20900d46353170b8b00492d734d39a12b96399816f97d7db259cde7"
+        val selfSigned = "32420bd0bc7be0dd341bdd030dca88dc3c059f454500bb97be2e5dfe55e689a7"
+        assertTrue(Vpn5gTamperCheck.signatureMatches(original))
+        assertTrue(Vpn5gTamperCheck.signatureMatches(selfSigned))
         // Case and surrounding whitespace do not matter.
-        assertTrue(Vpn5gTamperCheck.signatureMatches(expected.uppercase()))
-        assertTrue(Vpn5gTamperCheck.signatureMatches("  $expected  "))
-        assertFalse(Vpn5gTamperCheck.signatureMatches("00" + expected.substring(2)))
+        assertTrue(Vpn5gTamperCheck.signatureMatches(selfSigned.uppercase()))
+        assertTrue(Vpn5gTamperCheck.signatureMatches("  $original  "))
+        assertFalse(Vpn5gTamperCheck.signatureMatches("00" + original.substring(2)))
+        assertFalse(Vpn5gTamperCheck.signatureMatches("00" + selfSigned.substring(2)))
         assertFalse(Vpn5gTamperCheck.signatureMatches(null))
         assertFalse(Vpn5gTamperCheck.signatureMatches(""))
         assertFalse(Vpn5gTamperCheck.signatureMatches("   "))
