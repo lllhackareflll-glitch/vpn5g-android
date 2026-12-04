@@ -11,7 +11,7 @@ package com.v2ray.ang.handler.vpn5g
 object Vpn5gConstants {
     const val LIVE_JSON = "https://taha97kh-vpn5g-app.static.hf.space/live_configs.json"
     const val SUB_TXT = "https://taha97kh-vpn5g-app.static.hf.space/sub.txt"
-    const val APP_CONFIG = "https://taha97kh-vpn5g-app.static.hf.space/app_config.json"
+    const val APP_CONFIG = "https://atvcpfnnmwguhjvhbbfj.supabase.co/storage/v1/object/public/vpn5g-config/app_config.json"
 
     /** Primary GitHub source: verified working nodes, auto-updates every 15 min. */
     const val GITHUB_SOURCE_1 =
