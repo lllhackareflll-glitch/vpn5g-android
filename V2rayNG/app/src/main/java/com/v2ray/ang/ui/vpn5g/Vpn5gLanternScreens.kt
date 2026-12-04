@@ -3,6 +3,7 @@ package com.v2ray.ang.ui.vpn5g
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -42,6 +43,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.stringArrayResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -540,6 +542,7 @@ private fun Vpn5gDrawerToggleRow(
                 value = checked,
                 role = Role.Switch,
                 onClickLabel = title,
+                interactionSource = remember { MutableInteractionSource() },
             ) { onToggle(!checked) }
             .padding(vertical = 8.dp),
     ) {
@@ -573,6 +576,9 @@ private fun Vpn5gDrawerToggleRow(
         Switch(
             checked = checked,
             onCheckedChange = null,
+            // Display-only: the Row above is the single activation node, so
+            // the Switch must not become a second TalkBack focus target.
+            modifier = Modifier.clearAndSetSemantics {},
             colors = SwitchDefaults.colors(
                 checkedThumbColor = Color.White,
                 checkedTrackColor = Vpn5gGreen,
