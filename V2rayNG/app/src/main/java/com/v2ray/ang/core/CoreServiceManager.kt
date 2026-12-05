@@ -206,8 +206,34 @@ object CoreServiceManager {
         // to answer before the self-heal can fire again.
         coreStopping = false
         statsMissRounds = 0
-        val guid = MmkvManager.getSelectServer() ?: error("No server selected")
-        val config = MmkvManager.decodeServerConfig(guid) ?: error("Failed to decode server config")
+        var guid = MmkvManager.getSelectServer() ?: error("No server selected")
+        var config = MmkvManager.decodeServerConfig(guid)
+        if (config == null) {
+            // v1.1.38 (Aref's report: closing the app kills the
+            // tunnel and it never comes back by itself): a bare
+            // restart (recents-swipe alarm, resurrection, boot)
+            // reads the stored selection, but the refresh re-issues
+            // GUIDs and a replaced profile can leave the stored
+            // guid pointing at nothing — erroring here killed the
+            // start and stranded the session until the user
+            // reconnected by hand. Fall back to the daemon's own
+            // pick (fastest healthy candidate from the stored
+            // list, same pool the daemon failover uses) and store
+            // it as the selection, so the restart reconnects
+            // instead of dying. No candidate at all still errors,
+            // exactly as before.
+            val fallback = daemonPickNext()
+                ?: error("Failed to decode server config")
+            LogUtil.w(
+                AppConfig.TAG,
+                "StartCore-Manager: stored selection $guid has no " +
+                    "profile (mode=VPN phase=start) — falling back to $fallback",
+            )
+            guid = fallback
+            MmkvManager.setSelectServer(guid)
+            config = MmkvManager.decodeServerConfig(guid)
+                ?: error("Failed to decode server config")
+        }
 
         LogUtil.i(AppConfig.TAG, "StartCore-Manager: Starting core loop for ${config.remarks}")
         val result = CoreConfigManager.getV2rayConfig(service, guid)

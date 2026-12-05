@@ -182,7 +182,7 @@ object Vpn5gMenuItems {
         profileLinks: List<Vpn5gProfileLinkRemote>,
         menuItems: List<Vpn5gMenuItemRemote>?,
     ): List<Vpn5gProfileLinkRemote> {
-        val knownIds = profileLinks.mapNotNull { it.id?.trim().takeIf { id -> id.isNotBlank() } }.toSet()
+        val knownIds = profileLinks.mapNotNull { it.id?.trim().takeIf { id -> !id.isNullOrBlank() } }.toSet()
         val extra = forPlacement(menuItems, PLACEMENT_PROFILE)
             .filter { item ->
                 val id = item.id?.trim().orEmpty()
