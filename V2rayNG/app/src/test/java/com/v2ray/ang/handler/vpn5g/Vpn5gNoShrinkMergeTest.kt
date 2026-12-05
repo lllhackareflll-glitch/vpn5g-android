@@ -13,7 +13,7 @@ class Vpn5gNoShrinkMergeTest {
         host: String,
         port: String = "443",
         password: String = "pw",
-        country: String? = "US",
+        country: String = "US",
     ) = ProfileItem(
         configType = EConfigType.VLESS,
         server = host,
