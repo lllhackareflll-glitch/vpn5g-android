@@ -38,7 +38,7 @@ class Vpn5gStandbyLivenessTest {
         val results = (1..10).map { result("g$it", it * 10L) }
         val queue = Vpn5gStandbyLiveness.rankQueue(results)
         assertEquals(Vpn5gConstants.STANDBY_QUEUE_SIZE, queue.size)
-        assertEquals(listOf("g1", "g2", "g3", "g4", "g5"), queue)
+        assertEquals((1..10).map { "g$it" }, queue)
         assertEquals(2, Vpn5gStandbyLiveness.rankQueue(results, limit = 2).size)
     }
 
