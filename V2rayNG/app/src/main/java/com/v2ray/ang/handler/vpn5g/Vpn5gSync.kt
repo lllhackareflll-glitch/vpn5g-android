@@ -668,11 +668,11 @@ object Vpn5gSync {
             Vpn5gServerValidator.dedupeKey(profile)
         }.toSet()
         val kept = stored
-            .filter { (key, (_, delay)) ->
-                key !in liveKeys && key !in droppedKeys && delay >= 0L
+            .filter { (key, storedPair) ->
+                key !in liveKeys && key !in droppedKeys && storedPair.second >= 0L
             }
-            .map { (_, (profile, delay)) ->
-                Triple(profile, delay, profile.country)
+            .map { (_, storedPair) ->
+                Triple(storedPair.first, storedPair.second, storedPair.first.country)
             }
         return live + kept
     }
