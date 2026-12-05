@@ -508,11 +508,33 @@ object Vpn5gSync {
             } else {
                 live
             }
+            // v1.1.39 (no-shrink): a partial fetch must not replace
+            // the stored list with this round's few measured servers
+            // (a slow connection fetched 6 live out of a 1795-server
+            // pool). Merge in every stored server this round did not
+            // prove dead — never fetched, never reached by the ping
+            // deadline, or simply not in this round's candidates.
+            // Only the pinged-and-dead keys drop (HARD RULE); seed
+            // identities are excluded so live data still replaces
+            // the seed (v1.1.20).
+            val droppedKeys = unique.map { (profile, _) ->
+                Vpn5gServerValidator.dedupeKey(profile)
+            }.toSet() - live.map { (profile, _, _) ->
+                Vpn5gServerValidator.dedupeKey(profile)
+            }.toSet() - unpinged.map { (profile, _) ->
+                Vpn5gServerValidator.dedupeKey(profile)
+            }.toSet()
+            val mergedForPublish = mergeKeptServers(
+                liveForPublish,
+                storedProfilesWithDelays(subId)
+                    .filterKeys { key -> key !in loadSeedKeys() },
+                droppedKeys,
+            )
             onProgress?.invoke(Vpn5gStartupProgress.Stage.TCP_PING, 1f)
 
             val (perCountry, realPingCount) = publishLiveProfiles(
                 context = context,
-                live = liveForPublish,
+                live = mergedForPublish,
                 subId = subId,
                 // v1.1.26 (fast manual refresh): publish the
                 // TCP-live list immediately; the real-ping probe
@@ -622,6 +644,38 @@ object Vpn5gSync {
         existingDelays: Map<String, Long>,
     ): List<String> =
         unpingedKeys.filter { key -> (existingDelays[key] ?: -1L) >= 0L }
+
+    /**
+     * No-shrink merge for a partial refresh (v1.1.39, pure): the
+     * published list is this round's measured live servers PLUS every
+     * stored server this round did not prove dead. A stored server is
+     * kept when its identity was not among this round's pinged-and-dead
+     * candidates ([droppedKeys]) and its stored delay is a real
+     * measurement (>= 0) — a stored-dead server (delay -1, e.g. a
+     * real-probe failure) is never resurrected, and a server proven
+     * dead THIS round is never kept. Fresh measurements win: a server
+     * present in both keeps the new profile/delay, exactly once.
+     * Seed identities are excluded by the caller (v1.1.20: live data
+     * replaces the seed), so they never survive through this merge.
+     * Covered by JVM unit tests.
+     */
+    fun mergeKeptServers(
+        live: List<Triple<ProfileItem, Long, String>>,
+        stored: Map<String, Pair<ProfileItem, Long>>,
+        droppedKeys: Set<String>,
+    ): List<Triple<ProfileItem, Long, String>> {
+        val liveKeys = live.map { (profile, _, _) ->
+            Vpn5gServerValidator.dedupeKey(profile)
+        }.toSet()
+        val kept = stored
+            .filter { (key, (_, delay)) ->
+                key !in liveKeys && key !in droppedKeys && delay >= 0L
+            }
+            .map { (_, (profile, delay)) ->
+                Triple(profile, delay, profile.country)
+            }
+        return live + kept
+    }
 
     /**
      * Evenly-spread sample of at most [cap] items (pure, v1.1.17):
@@ -790,9 +844,26 @@ object Vpn5gSync {
                     notice = remoteConfig.notice,
                 )
             }
+            // v1.1.39 (no-shrink): the quick path publishes only its
+            // 150-candidate sample — without the merge it would
+            // replace the stored list with that sample on every app
+            // start. Merge in every stored server this round did not
+            // prove dead (same rule as the full refresh; no deadline
+            // here, so nothing is unpinged).
+            val quickDroppedKeys = unique.map { (profile, _) ->
+                Vpn5gServerValidator.dedupeKey(profile)
+            }.toSet() - live.map { (profile, _, _) ->
+                Vpn5gServerValidator.dedupeKey(profile)
+            }.toSet()
+            val mergedQuickLive = mergeKeptServers(
+                live,
+                storedProfilesWithDelays(subId)
+                    .filterKeys { key -> key !in loadSeedKeys() },
+                quickDroppedKeys,
+            )
             val (perCountry, realPingCount) = publishLiveProfiles(
                 context = context,
-                live = live,
+                live = mergedQuickLive,
                 subId = subId,
                 skipRealProbe = skipRealProbe,
                 probeCount = QUICK_PROBE_CANDIDATES,

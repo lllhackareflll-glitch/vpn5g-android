@@ -85,6 +85,9 @@ fun Vpn5gServerSelectScreen(
     // Premium tab (v1.1.2): country groups start collapsed; tapping a
     // country reveals its servers. Transient presentation state only.
     var specialExpanded by remember { mutableStateOf(setOf<String>()) }
+    // Free-tab teaser (v1.1.39): the locked pool shown to free users
+    // uses the same collapsed-country pattern, its own expansion set.
+    var freeLockedExpanded by remember { mutableStateOf(setOf<String>()) }
     // Sanctioned-apps tab (v1.1.30): same collapsed-country pattern,
     // its own expansion set. Transient presentation state only.
     var sanctionedExpanded by remember { mutableStateOf(setOf<String>()) }
@@ -662,8 +665,9 @@ fun Vpn5gServerSelectScreen(
                 }
             }
 
-            // Search by country or server name. Hidden on the Free tab
-            // (v1.1.2): no server list is shown there.
+            // Search by country or server name. Hidden on the Free tab:
+            // the teaser sections there are browsed by country only
+            // (v1.1.39); search stays on the other tabs.
             if (serverTab != Vpn5gServerTab.FREE) {
                 item(key = "server_search") {
                     OutlinedTextField(
@@ -678,10 +682,14 @@ fun Vpn5gServerSelectScreen(
                 }
             }
 
-            // Free tab (v1.1.2): no server rows at all — only the
-            // free-service picker and the auto row above. The list is
-            // always shown on the other tabs (v1.1.5 §3: the free-servers
-            // row is now the picker, not a list toggle).
+            // Free tab (v1.1.2, teaser v1.1.39): the free-service picker
+            // and the auto row above stay the free offer — but below
+            // them the locked pool is now listed too (see
+            // serverTabSections), so a free user sees the configs
+            // waiting behind the subscription instead of an empty
+            // tab. The list itself is always shown on the other tabs
+            // (v1.1.5 §3: the free-servers row is now the picker, not
+            // a list toggle).
             // v1.1.14: on the ALL tab the subscription sections come
             // FIRST, then free — and the two floating filter pills
             // (اشتراکی / رایگان, subscription first) narrow the list.
@@ -775,43 +783,15 @@ fun Vpn5gServerSelectScreen(
                     }
                 }
             }
-            val ordered = when (serverTab) {
-                Vpn5gServerTab.FREE -> emptyList()
-                // v1.1.36: a paying user has nothing locked — the ALL
-                // tab is the whole pool unlocked, whatever filter was
-                // left over from before the purchase.
-                Vpn5gServerTab.ALL -> if (hasActiveSubscription(state)) {
-                    freeSections.map { it to false }
-                } else when (allFilter) {
-                    "sub" -> lockedSections.map { it to true }
-                    "free" -> freeSections.map { it to false }
-                    else -> lockedSections.map { it to true } +
-                        freeSections.map { it to false }
-                }
-                // v1.1.36: the Pro tab is the paid pool — for a paying
-                // user that is everything usable, unlocked; it must
-                // never be an empty tab for a subscriber.
-                Vpn5gServerTab.SPECIAL -> if (hasActiveSubscription(state)) {
-                    freeSections.map { it to false }
-                } else {
-                    lockedSections.map { it to true }
-                }
-                // v1.1.30: sanction-bypassing countries only, in
-                // failover-priority order. Premium-only (Aref's
-                // order — most features premium): free users see
-                // the lock notice below instead of the list. Free
-                // servers in these countries stay on the FREE/ALL
-                // tabs, so no free basic is removed.
-                // v1.1.31 (Aref's order): this tab is for PURCHASE
-                // codes only — an active paid subscription
-                // (isSubscriber) opens it; a gift code alone
-                // (isGift) does NOT («فقط با کد هدیه فعال نباشه»).
-                Vpn5gServerTab.SANCTIONED -> if (state.isSubscriber) {
-                    sanctionSections.map { it to !it.isFree }
-                } else {
-                    emptyList()
-                }
-            }
+            val ordered = serverTabSections(
+                tab = serverTab,
+                freeSections = freeSections,
+                lockedSections = lockedSections,
+                sanctionSections = sanctionSections,
+                hasActiveSubscription = hasActiveSubscription(state),
+                isSubscriber = state.isSubscriber,
+                allFilter = allFilter,
+            )
             // Sanctioned-apps tab header (v1.1.30): what this menu is
             // for, the premium lock for free users, and the empty
             // state when no such country is in the current pool.
@@ -853,8 +833,10 @@ fun Vpn5gServerSelectScreen(
             // opens the subscription dialog; a subscriber taps to
             // connect to that country's fastest server. The header only
             // shows when locked rows are actually listed (never under
-            // the "free" filter).
-            if (serverTab == Vpn5gServerTab.ALL && allFilter != "free" &&
+            // the "free" filter). v1.1.39: the same header introduces
+            // the locked teaser on the FREE tab.
+            if ((serverTab == Vpn5gServerTab.ALL && allFilter != "free" ||
+                    serverTab == Vpn5gServerTab.FREE) &&
                 lockedSections.isNotEmpty()
             ) {
                 item(key = "pro_locations_header") {
@@ -882,11 +864,12 @@ fun Vpn5gServerSelectScreen(
                     // v1.1.30: the sanctioned-apps tab uses the same
                     // collapsed-country pattern (its own set).
                     val expandable = serverTab == Vpn5gServerTab.SPECIAL ||
-                        serverTab == Vpn5gServerTab.SANCTIONED
-                    val expandedSet = if (serverTab == Vpn5gServerTab.SANCTIONED) {
-                        sanctionedExpanded
-                    } else {
-                        specialExpanded
+                        serverTab == Vpn5gServerTab.SANCTIONED ||
+                        serverTab == Vpn5gServerTab.FREE
+                    val expandedSet = when (serverTab) {
+                        Vpn5gServerTab.SANCTIONED -> sanctionedExpanded
+                        Vpn5gServerTab.FREE -> freeLockedExpanded
+                        else -> specialExpanded
                     }
                     Vpn5gCountrySection(
                         country = country,
@@ -905,20 +888,31 @@ fun Vpn5gServerSelectScreen(
                             country.label in expandedSet,
                         onToggleExpand = if (expandable) {
                             {
-                                if (serverTab == Vpn5gServerTab.SANCTIONED) {
-                                    sanctionedExpanded =
-                                        if (country.label in sanctionedExpanded) {
-                                            sanctionedExpanded - country.label
-                                        } else {
-                                            sanctionedExpanded + country.label
-                                        }
-                                } else {
-                                    specialExpanded =
-                                        if (country.label in specialExpanded) {
-                                            specialExpanded - country.label
-                                        } else {
-                                            specialExpanded + country.label
-                                        }
+                                when (serverTab) {
+                                    Vpn5gServerTab.SANCTIONED -> {
+                                        sanctionedExpanded =
+                                            if (country.label in sanctionedExpanded) {
+                                                sanctionedExpanded - country.label
+                                            } else {
+                                                sanctionedExpanded + country.label
+                                            }
+                                    }
+                                    Vpn5gServerTab.FREE -> {
+                                        freeLockedExpanded =
+                                            if (country.label in freeLockedExpanded) {
+                                                freeLockedExpanded - country.label
+                                            } else {
+                                                freeLockedExpanded + country.label
+                                            }
+                                    }
+                                    else -> {
+                                        specialExpanded =
+                                            if (country.label in specialExpanded) {
+                                                specialExpanded - country.label
+                                            } else {
+                                                specialExpanded + country.label
+                                            }
+                                    }
                                 }
                             }
                         } else {
@@ -946,6 +940,67 @@ fun Vpn5gServerSelectScreen(
                 Spacer(Modifier.height(8.dp))
             }
         }
+    }
+}
+
+/**
+ * Which country sections a server tab lists, and whether each is
+ * locked (v1.1.39, pure — JVM-tested). The FREE tab shows the locked
+ * pool as a teaser for free users (Aref's order: a free user must see
+ * the configs waiting behind the subscription, so they know buying one
+ * activates them); a subscriber has nothing locked, so the teaser is
+ * empty for them. ALL / SPECIAL / SANCTIONED keep their existing
+ * rules verbatim.
+ */
+internal fun serverTabSections(
+    tab: Vpn5gServerTab,
+    freeSections: List<Vpn5gCountryUi>,
+    lockedSections: List<Vpn5gCountryUi>,
+    sanctionSections: List<Vpn5gCountryUi>,
+    hasActiveSubscription: Boolean,
+    isSubscriber: Boolean,
+    allFilter: String?,
+): List<Pair<Vpn5gCountryUi, Boolean>> = when (tab) {
+    // v1.1.39 (teaser): the locked pool, collapsed by country —
+    // tapping a locked row/country opens the subscribe dialog.
+    Vpn5gServerTab.FREE -> if (hasActiveSubscription) {
+        emptyList()
+    } else {
+        lockedSections.map { it to true }
+    }
+    // v1.1.36: a paying user has nothing locked — the ALL
+    // tab is the whole pool unlocked, whatever filter was
+    // left over from before the purchase.
+    Vpn5gServerTab.ALL -> if (hasActiveSubscription) {
+        freeSections.map { it to false }
+    } else when (allFilter) {
+        "sub" -> lockedSections.map { it to true }
+        "free" -> freeSections.map { it to false }
+        else -> lockedSections.map { it to true } +
+            freeSections.map { it to false }
+    }
+    // v1.1.36: the Pro tab is the paid pool — for a paying
+    // user that is everything usable, unlocked; it must
+    // never be an empty tab for a subscriber.
+    Vpn5gServerTab.SPECIAL -> if (hasActiveSubscription) {
+        freeSections.map { it to false }
+    } else {
+        lockedSections.map { it to true }
+    }
+    // v1.1.30: sanction-bypassing countries only, in
+    // failover-priority order. Premium-only (Aref's
+    // order — most features premium): free users see
+    // the lock notice below instead of the list. Free
+    // servers in these countries stay on the FREE/ALL
+    // tabs, so no free basic is removed.
+    // v1.1.31 (Aref's order): this tab is for PURCHASE
+    // codes only — an active paid subscription
+    // (isSubscriber) opens it; a gift code alone
+    // (isGift) does NOT («فقط با کد هدیه فعال نباشه»).
+    Vpn5gServerTab.SANCTIONED -> if (isSubscriber) {
+        sanctionSections.map { it to !it.isFree }
+    } else {
+        emptyList()
     }
 }
 
