@@ -751,6 +751,9 @@
     <string name="vpn5g_always_on_on">Aktivdir — sistem tuneli özü saxlayır</string>
     <string name="vpn5g_always_on_off">Söndürülüb — daha sabit bağlantı üçün sistem parametrlərində yandırın</string>
     <string name="vpn5g_always_on_unknown">Status naməlumdur — sistem parametrlərində yoxlayın</string>
+    <string name="vpn5g_guard_title">Bağlantı sabitliyi</string>
+    <string name="vpn5g_guard_battery">Batareya istifadəsi məhduddur — VPN tətbiq bağlananda kəsilməsin deyə onu Məhdudiyyətsiz edin</string>
+    <string name="vpn5g_guard_alarm">Dəqiq həyəcanlara icazə verilmir — VPN tətbiq bağlananda kəsilməsin deyə icazə verin</string>
     <string name="vpn5g_per_app_open">Tətbiqləri seç</string>
     <string name="vpn5g_startup_text_01">Qoşulmanın təhlükəsizliyi yoxlanılır...</string>
     <string name="vpn5g_startup_text_02">Təhlükəsiz tunel hazırlanır...</string>

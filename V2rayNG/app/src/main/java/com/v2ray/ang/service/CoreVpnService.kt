@@ -25,7 +25,6 @@ import com.v2ray.ang.handler.SettingsManager
 import com.v2ray.ang.root.RootLanSharing
 import com.v2ray.ang.util.LogUtil
 import com.v2ray.ang.util.Utils
-import java.lang.ref.SoftReference
 import java.util.concurrent.atomic.AtomicBoolean
 
 @SuppressLint("VpnServicePolicy")
@@ -40,7 +39,7 @@ class CoreVpnService : VpnService(), ServiceControl {
         LogUtil.i(AppConfig.TAG, "StartCore-VPN: Service created")
         val policy = StrictMode.ThreadPolicy.Builder().permitAll().build()
         StrictMode.setThreadPolicy(policy)
-        CoreServiceManager.serviceControl = SoftReference(this)
+        CoreServiceManager.serviceControl = this
     }
 
     override fun onRevoke() {
@@ -112,6 +111,10 @@ class CoreVpnService : VpnService(), ServiceControl {
 
         unlockStart()
         NotificationManager.cancelNotification()
+        // v1.1.40: release the strong service reference (see
+        // CoreServiceManager.serviceControl) — this destroy path does
+        // not go through stopCoreLoop(), so it clears here.
+        CoreServiceManager.clearServiceControl()
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {

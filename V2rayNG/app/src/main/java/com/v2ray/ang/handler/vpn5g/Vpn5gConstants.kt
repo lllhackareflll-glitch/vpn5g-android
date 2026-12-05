@@ -462,11 +462,13 @@ object Vpn5gConstants {
      * the socket measures the server from the device network. The
      * pre-ranked replacement queue keeps the best
      * [STANDBY_QUEUE_SIZE] guids so a drop switches with zero list
-     * rebuild.
+     * rebuild. v1.1.40 (Aref's order: always keep 10 healthy
+     * configs ready): queue 5 → 10, probe 8 → 12 per round so the
+     * queue of 10 actually fills when some candidates are dead.
      */
     const val STANDBY_LIVENESS_INTERVAL_MS = 30_000L
-    const val STANDBY_PROBE_K = 8
-    const val STANDBY_QUEUE_SIZE = 5
+    const val STANDBY_PROBE_K = 12
+    const val STANDBY_QUEUE_SIZE = 10
     /** Per-candidate standby handshake timeout (v1.1.29). */
     const val STANDBY_PROBE_TIMEOUT_MS = 2_000
 

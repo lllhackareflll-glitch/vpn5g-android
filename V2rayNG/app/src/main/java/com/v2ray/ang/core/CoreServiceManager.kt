@@ -66,7 +66,6 @@ import kotlinx.coroutines.withContext
 import libv2ray.CoreCallbackHandler
 import libv2ray.CoreController
 import libv2ray.ProcessFinder
-import java.lang.ref.SoftReference
 import java.net.InetSocketAddress
 
 object CoreServiceManager {
@@ -134,16 +133,30 @@ object CoreServiceManager {
     /** Guids already tried by the in-flight daemon failover. */
     private val daemonTriedGuids = mutableSetOf<String>()
 
-    var serviceControl: SoftReference<ServiceControl>? = null
+    // v1.1.40 (swipe survival): a STRONG reference, not a
+    // SoftReference. The old SoftReference could be cleared by the GC
+    // under exactly the memory pressure of a recents swipe — and then
+    // getService() returned null, so every in-place restart (self-heal,
+    // reload, daemon failover) silently no-op'd while the service and
+    // TUN stayed up (the "key icon stays, traffic dead" report). The
+    // reference lives only while the service lives: cleared at the end
+    // of stopCoreLoop() and from the service's onDestroy(), so no leak
+    // window remains.
+    var serviceControl: ServiceControl? = null
         set(value) {
             field = value
-            val service = value?.get()?.getService()
+            val service = value?.getService()
             CoreNativeManager.initCoreEnv(service)
             if (service != null && processFinder == null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                 processFinder = XrayProcessFinder(service)
                 coreController.registerProcessFinder(processFinder)
             }
         }
+
+    /** Clears the service reference (end of teardown / service destroy). */
+    fun clearServiceControl() {
+        serviceControl = null
+    }
 
     /**
      * Checks if the V2Ray service is running.
@@ -366,6 +379,12 @@ object CoreServiceManager {
             LogUtil.e(AppConfig.TAG, "StartCore-Manager: Failed to unregister receiver", e)
         }
 
+        // v1.1.40: release the strong service reference at the end of
+        // teardown, so a destroyed service is never held (see the
+        // serviceControl comment above). CoreVpnService.onDestroy()
+        // clears it too for the destroy path that skips this stop.
+        clearServiceControl()
+
         return true
     }
 
@@ -381,7 +400,7 @@ object CoreServiceManager {
         val connectivity = service.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return
         networkMonitor = NetworkMonitor(
             connectivity = connectivity,
-            onUnderlyingNetworksChanged = { networks -> serviceControl?.get()?.setUnderlyingNetworks(networks) },
+            onUnderlyingNetworksChanged = { networks -> serviceControl?.setUnderlyingNetworks(networks) },
             onHandover = { reloadCore() },
         ).also { it.register() }
     }
@@ -957,7 +976,7 @@ object CoreServiceManager {
      * @return The current service instance, or null if not available.
      */
     private fun getService(): Service? {
-        return serviceControl?.get()?.getService()
+        return serviceControl?.getService()
     }
 
     /**
@@ -1044,7 +1063,7 @@ object CoreServiceManager {
          * @param intent The intent being received.
          */
         override fun onReceive(ctx: Context?, intent: Intent?) {
-            val serviceControl = serviceControl?.get() ?: return
+            val serviceControl = serviceControl ?: return
             when (intent?.getIntExtra("key", 0)) {
                 AppConfig.MSG_REGISTER_CLIENT -> {
                     if (isRunning()) {

@@ -51,12 +51,13 @@ import com.v2ray.ang.util.LogUtil
 object SessionResurrection {
 
     /**
-     * Interval between resurrection checks (ms). v1.1.33: 60 s
-     * (was 5 min) — Aref's order is that the tunnel must never
-     * stay down («فیلتر هیچ وقت از کار نیفتد»); a killed daemon is
-     * now back within about a minute worst case instead of five.
+     * Interval between resurrection checks (ms). v1.1.40: 30 s (was
+     * 60 s in v1.1.33, 5 min before that) — Aref's order is that the
+     * tunnel must never stay down («فیلتر هیچ وقت از کار نیفتد»); a
+     * killed daemon is now back within about half a minute worst
+     * case. The chain still self-terminates on manual disconnect.
      */
-    const val CHECK_INTERVAL_MS = 60_000L
+    const val CHECK_INTERVAL_MS = 30_000L
 
     /** Request code for the check PendingIntent. */
     private const val REQUEST_CODE = 30_132

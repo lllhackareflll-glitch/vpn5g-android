@@ -49,6 +49,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.v2ray.ang.R
+import com.v2ray.ang.handler.vpn5g.Vpn5gConnectionGuard
 import com.v2ray.ang.handler.vpn5g.Vpn5gCountryGroups
 import com.v2ray.ang.handler.vpn5g.Vpn5gInstagramSafeMode
 import com.v2ray.ang.handler.vpn5g.Vpn5gMenuItemRemote
@@ -131,6 +132,9 @@ fun Vpn5gDrawerContent(
     /** Always-on VPN (v1.1.36, item 8c): opens the system VPN
      * settings, where the per-app gear holds the Always-on toggle. */
     onOpenVpnSettings: () -> Unit = {},
+    /** Connection guard (v1.1.40): opens the first missing OS
+     * setting (battery exemption, then exact alarm). */
+    onOpenGuardSettings: () -> Unit = {},
     /** Remote menu items (v1.1.38): open a drawer item's URL. */
     onOpenUrl: (String) -> Unit = {},
     /** Remote menu items (v1.1.38): a coming-soon drawer item
@@ -386,6 +390,28 @@ fun Vpn5gDrawerContent(
                 onClick = onOpenVpnSettings,
             ) { Vpn5gLockIcon(color = Vpn5gTeal, size = 22.dp) }
             Vpn5gDrawerDivider()
+            // Connection guard (v1.1.40): the OS settings that decide
+            // whether the daemon survives a recents swipe. Shown only
+            // while something is missing; the tap opens the first
+            // missing setting (battery exemption, then exact alarm).
+            // One row, one activation node — the reused Vpn5gDrawerRow
+            // merges the descendant semantics (see ui/AGENTS.md).
+            if (state.connectionGuard != Vpn5gConnectionGuard.GuardStatus.OK) {
+                Vpn5gDrawerRow(
+                    title = stringResource(R.string.vpn5g_guard_title),
+                    subtitle = stringResource(
+                        if (state.connectionGuard ==
+                            Vpn5gConnectionGuard.GuardStatus.EXACT_ALARM_DENIED
+                        ) {
+                            R.string.vpn5g_guard_alarm
+                        } else {
+                            R.string.vpn5g_guard_battery
+                        }
+                    ),
+                    onClick = onOpenGuardSettings,
+                ) { Vpn5gBellIcon(color = Vpn5gGold, size = 22.dp) }
+                Vpn5gDrawerDivider()
+            }
             // v1.1.30: share-app referral (1 GB gift for both sides).
             Vpn5gDrawerRow(
                 title = stringResource(R.string.vpn5g_drawer_share_app),

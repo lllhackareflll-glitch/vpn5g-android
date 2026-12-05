@@ -18,6 +18,7 @@ import com.v2ray.ang.util.HttpUtil
 import com.v2ray.ang.util.JsonUtil
 import com.v2ray.ang.util.LogUtil
 import com.v2ray.ang.util.Utils
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -352,10 +353,13 @@ object Vpn5gSync {
 
     /**
      * Refreshes the live server list from all sources (v1.1.6: 8 sources).
-     * [skipRealProbe] is true while the VPN is running: a throwaway core
-     * is never spawned next to the live one, and the real-ping evidence
-     * is keyed by server identity so proven servers keep their real ping.
-     * [onProgress] (v1.1.14) reports the REAL sync stages for the
+     * v1.1.40: this function NEVER runs the real-ping probe anymore — the
+     * list is published first (seconds) and verification continues in the
+     * background warm pool (see sweepStoredServers + warmProbeStoredProfiles),
+     * so no throwaway core is ever spawned next to a live one from here.
+     * [skipRealProbe] is therefore retained for call-site compatibility
+     * only (callers still pass their running state); it no longer changes
+     * behaviour. [onProgress] (v1.1.14) reports the REAL sync stages for the
      * startup screen's 0→100% bar — it is only called when provided
      * (startup); the 5-minute ticker and manual refresh pass none.
      */
@@ -478,58 +482,72 @@ object Vpn5gSync {
 
             onProgress?.invoke(Vpn5gStartupProgress.Stage.PARSE_VALIDATE, 1f)
             onProgress?.invoke(Vpn5gStartupProgress.Stage.TCP_PING, 0f)
-            // v1.1.32 (fast manual refresh ≤ 5 s): known servers
-            // ping first (most likely live, and they anchor the
-            // carry-over), 32-way, no new ping starts after 2.5 s.
-            // Whatever the deadline did not reach keeps its stored
-            // profile/delay via carry-over, so the published list
-            // never shrinks. The full path is unchanged (8-way,
-            // no deadline, everything pinged).
-            val pingOrder = if (fast) {
+            // v1.1.40 (publish-first): the full path no longer waits
+            // for the TCP sweep (8-way over ~1800 candidates, minutes)
+            // before the list appears — it publishes the merged list
+            // within seconds and the sweep runs afterwards in the
+            // background (see sweepStoredServers, launched by the
+            // ViewModel). The fast path is unchanged.
+            val mergedForPublish: List<Triple<ProfileItem, Long, String>>
+            val publishedCount: Int
+            val dropped: Int
+            if (fast) {
+                // v1.1.32 (fast manual refresh ≤ 5 s): known servers
+                // ping first (most likely live, and they anchor the
+                // carry-over), 32-way, no new ping starts after 2.5 s.
+                // Whatever the deadline did not reach keeps its stored
+                // profile/delay via carry-over, so the published list
+                // never shrinks.
                 val storedKeys = storedProfilesWithDelays(subId).keys
-                unique.sortedBy { (profile, _) ->
+                val pingOrder = unique.sortedBy { (profile, _) ->
                     if (Vpn5gServerValidator.dedupeKey(profile) in storedKeys) 0 else 1
                 }
-            } else {
-                unique
-            }
-            val (live, unpinged) = tcpPingCandidates(
-                pingOrder,
-                concurrency = if (fast) FAST_PING_CONCURRENCY else MAX_CONCURRENT_PINGS,
-                startDeadlineMs = if (fast) {
-                    FAST_PING_START_DEADLINE_MS
+                val (live, unpinged) = tcpPingCandidates(
+                    pingOrder,
+                    concurrency = FAST_PING_CONCURRENCY,
+                    startDeadlineMs = FAST_PING_START_DEADLINE_MS,
+                )
+                dropped = (unique.size - unpinged.size) - live.size
+                val liveForPublish = if (unpinged.isNotEmpty()) {
+                    live + carryOverProfiles(subId, unpinged)
                 } else {
-                    Long.MAX_VALUE
-                },
-            )
-            val dropped = (unique.size - unpinged.size) - live.size
-            val liveForPublish = if (fast && unpinged.isNotEmpty()) {
-                live + carryOverProfiles(subId, unpinged)
+                    live
+                }
+                // v1.1.39 (no-shrink): a partial fetch must not replace
+                // the stored list with this round's few measured servers
+                // (a slow connection fetched 6 live out of a 1795-server
+                // pool). Merge in every stored server this round did not
+                // prove dead — never fetched, never reached by the ping
+                // deadline, or simply not in this round's candidates.
+                // Only the pinged-and-dead keys drop (HARD RULE); seed
+                // identities are excluded so live data still replaces
+                // the seed (v1.1.20).
+                val droppedKeys = unique.map { (profile, _) ->
+                    Vpn5gServerValidator.dedupeKey(profile)
+                }.toSet() - live.map { (profile, _, _) ->
+                    Vpn5gServerValidator.dedupeKey(profile)
+                }.toSet() - unpinged.map { (profile, _) ->
+                    Vpn5gServerValidator.dedupeKey(profile)
+                }.toSet()
+                mergedForPublish = mergeKeptServers(
+                    liveForPublish,
+                    storedProfilesWithDelays(subId)
+                        .filterKeys { key -> key !in loadSeedKeys() },
+                    droppedKeys,
+                )
+                publishedCount = liveForPublish.size
             } else {
-                live
+                // v1.1.40 (publish-first): fetched candidates enter as
+                // unmeasured (delay 0) unless the store already knows
+                // them; stored servers keep their stored delay; nothing
+                // is proven dead yet, so nothing drops here — the
+                // background sweep proves and drops dead servers later.
+                val stored = storedProfilesWithDelays(subId)
+                    .filterKeys { key -> key !in loadSeedKeys() }
+                mergedForPublish = firstPublishList(unique.map { it.first }, stored)
+                publishedCount = mergedForPublish.size
+                dropped = 0
             }
-            // v1.1.39 (no-shrink): a partial fetch must not replace
-            // the stored list with this round's few measured servers
-            // (a slow connection fetched 6 live out of a 1795-server
-            // pool). Merge in every stored server this round did not
-            // prove dead — never fetched, never reached by the ping
-            // deadline, or simply not in this round's candidates.
-            // Only the pinged-and-dead keys drop (HARD RULE); seed
-            // identities are excluded so live data still replaces
-            // the seed (v1.1.20).
-            val droppedKeys = unique.map { (profile, _) ->
-                Vpn5gServerValidator.dedupeKey(profile)
-            }.toSet() - live.map { (profile, _, _) ->
-                Vpn5gServerValidator.dedupeKey(profile)
-            }.toSet() - unpinged.map { (profile, _) ->
-                Vpn5gServerValidator.dedupeKey(profile)
-            }.toSet()
-            val mergedForPublish = mergeKeptServers(
-                liveForPublish,
-                storedProfilesWithDelays(subId)
-                    .filterKeys { key -> key !in loadSeedKeys() },
-                droppedKeys,
-            )
             onProgress?.invoke(Vpn5gStartupProgress.Stage.TCP_PING, 1f)
 
             val (perCountry, realPingCount) = publishLiveProfiles(
@@ -541,7 +559,10 @@ object Vpn5gSync {
                 // (45 s budget) must not hold the refresh UI past
                 // the 5 s budget. Verification continues in the
                 // background warm pool, which reloads the list.
-                skipRealProbe = skipRealProbe || fast,
+                // v1.1.40: the first publish of the full path never
+                // real-probes either — the probe would hold the list
+                // for 45 s; the warm probe owns verification now.
+                skipRealProbe = true,
                 probeCount = Vpn5gConstants.REAL_PING_CANDIDATES,
                 probeBudgetMs = Vpn5gConstants.REAL_PING_BUDGET_MS,
                 onProgress = onProgress,
@@ -549,7 +570,7 @@ object Vpn5gSync {
 
             Vpn5gSyncResult(
                 fetched = candidates.size,
-                live = liveForPublish.size,
+                live = publishedCount,
                 dropped = dropped,
                 invalid = invalid,
                 realPingCount = realPingCount,
@@ -675,6 +696,28 @@ object Vpn5gSync {
                 Triple(storedPair.first, storedPair.second, storedPair.first.country)
             }
         return live + kept
+    }
+
+    /**
+     * First-publish list for a full refresh (v1.1.40, pure): fetched
+     * candidates enter as UNMEASURED (delay 0 — shown with "—", never
+     * free, never auto-picked) unless the store already knows them, in
+     * which case the stored profile/delay is kept; stored servers this
+     * round did not fetch are kept with their stored delay; stored-dead
+     * servers (delay -1) are never revived. Nothing is proven dead yet
+     * (the sweep has not run), so droppedKeys is empty. Callers pass the
+     * stored map already filtered of seed identities (v1.1.20). Covered
+     * by JVM unit tests.
+     */
+    fun firstPublishList(
+        unique: List<ProfileItem>,
+        stored: Map<String, Pair<ProfileItem, Long>>,
+    ): List<Triple<ProfileItem, Long, String>> {
+        val storedKeys = stored.keys
+        val fresh = unique
+            .filter { profile -> Vpn5gServerValidator.dedupeKey(profile) !in storedKeys }
+            .map { profile -> Triple(profile, 0L, profile.country) }
+        return mergeKeptServers(fresh, stored, emptySet())
     }
 
     /**
@@ -998,6 +1041,128 @@ object Vpn5gSync {
         } catch (e: Exception) {
             LogUtil.e(AppConfig.TAG, "Vpn5gSync: stored probe failed", e)
             0
+        }
+    }
+
+    /**
+     * Sweep apply plan (v1.1.40, pure): which delays to write and which
+     * guids to remove, from one sweep round's measurements. A guid is
+     * written only when it is still in the store, is not the protected
+     * (selected while running) server, and is not real-verified (its REAL
+     * delay must not be downgraded to a TCP value). A guid is removed
+     * only when it is still in the store and is not protected — a
+     * real-verified guid that now fails TCP is still removed (fresh
+     * evidence beats stale). Covered by JVM unit tests.
+     */
+    data class SweepApply(
+        val delaysToWrite: Map<String, Long>,
+        val guidsToRemove: List<String>,
+    )
+
+    fun planSweepApply(
+        measured: Map<String, Long>,
+        currentGuids: Set<String>,
+        protectedGuid: String?,
+        realPingGuids: Set<String>,
+    ): SweepApply {
+        val delaysToWrite = measured.filter { (guid, delay) ->
+            delay >= 0L && guid in currentGuids &&
+                guid != protectedGuid && guid !in realPingGuids
+        }
+        val guidsToRemove = measured.filter { (guid, delay) ->
+            delay < 0L && guid in currentGuids && guid != protectedGuid
+        }.keys.toList()
+        return SweepApply(delaysToWrite, guidsToRemove)
+    }
+
+    /**
+     * Background TCP sweep (v1.1.40): verifies the STORED list after a
+     * first publish — TCP-pings every stored profile (8-way, 1.5 s each,
+     * no deadline), writes fresh delays for the live ones, and removes
+     * the proven-dead ones via MmkvManager.removeServers (no whole-list
+     * republish, so a concurrent refresh can never be clobbered). Never
+     * real-probes (the warm probe owns that; no throwaway core). Safe
+     * while the VPN runs (plain socket connects only). [protectedGuid]
+     * is the selected server while the VPN runs (null when idle) — it is
+     * never removed or re-delayed; the tunnel state is the authority.
+     * Never throws (except cancellation, which is rethrown); the caller
+     * reloads state.countries when the result reports a change.
+     */
+    suspend fun sweepStoredServers(
+        protectedGuid: String?,
+    ): Vpn5gSweepResult = withContext(Dispatchers.IO) {
+        try {
+            val subId = ensureSubscriptionId()
+            val entries = MmkvManager.decodeServerList(subId).mapNotNull { guid ->
+                val profile = MmkvManager.decodeServerConfig(guid) ?: return@mapNotNull null
+                guid to profile
+            }
+            if (entries.isEmpty()) return@withContext Vpn5gSweepResult()
+            val guidByKey = entries.associate { (guid, profile) ->
+                Vpn5gServerValidator.dedupeKey(profile) to guid
+            }
+            // tcpPingCandidates only reads profile.server/port, never
+            // the candidate's uri/country — the sweep has no source
+            // URL to attach, so it passes an empty placeholder.
+            val pairs = entries.map { (_, profile) ->
+                profile to Candidate(uri = "", country = profile.country)
+            }
+            val (live, unpinged) = tcpPingCandidates(pairs)
+            val liveGuids = live.mapNotNull { (profile, _, _) ->
+                guidByKey[Vpn5gServerValidator.dedupeKey(profile)]
+            }.toSet()
+            val unpingedGuids = unpinged.mapNotNull { (profile, _) ->
+                guidByKey[Vpn5gServerValidator.dedupeKey(profile)]
+            }.toSet()
+            val measured = mutableMapOf<String, Long>()
+            live.forEach { (profile, delay, _) ->
+                guidByKey[Vpn5gServerValidator.dedupeKey(profile)]?.let { guid ->
+                    measured[guid] = delay
+                }
+            }
+            val pingedGuids = entries.map { (guid, _) -> guid }.toSet()
+            (pingedGuids - liveGuids - unpingedGuids).forEach { guid ->
+                measured[guid] = -1L
+            }
+            // A concurrent refresh may have republished meanwhile —
+            // apply only to guids still in the store.
+            val currentGuids = MmkvManager.decodeServerList(subId).toSet()
+            val realKeys = Vpn5gRealPing.loadRealPingKeys()
+            val realPingGuids = entries
+                .filter { (_, profile) ->
+                    Vpn5gServerValidator.dedupeKey(profile) in realKeys
+                }
+                .map { (guid, _) -> guid }
+                .toSet()
+            val plan = planSweepApply(
+                measured = measured,
+                currentGuids = currentGuids,
+                protectedGuid = protectedGuid,
+                realPingGuids = realPingGuids,
+            )
+            plan.delaysToWrite.forEach { (guid, delay) ->
+                MmkvManager.encodeServerTestDelayMillis(guid, delay)
+            }
+            if (plan.guidsToRemove.isNotEmpty()) {
+                MmkvManager.removeServers(plan.guidsToRemove, subId)
+            }
+            LogUtil.i(
+                AppConfig.TAG,
+                "Vpn5gSync: background sweep pinged ${measured.size}, " +
+                    "live ${liveGuids.size}, removed ${plan.guidsToRemove.size}, " +
+                    "delays ${plan.delaysToWrite.size}",
+            )
+            Vpn5gSweepResult(
+                pinged = measured.size,
+                live = liveGuids.size,
+                deadRemoved = plan.guidsToRemove.size,
+                delaysUpdated = plan.delaysToWrite.size,
+            )
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            LogUtil.e(AppConfig.TAG, "Vpn5gSync: background sweep failed", e)
+            Vpn5gSweepResult()
         }
     }
 

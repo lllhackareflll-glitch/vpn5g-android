@@ -507,6 +507,18 @@ data class Vpn5gSyncResult(
     val notice: String? = null,
 )
 
+/** Result of one [Vpn5gSync.sweepStoredServers] run (v1.1.40). */
+data class Vpn5gSweepResult(
+    /** Stored profiles TCP-pinged this round (live + dead). */
+    val pinged: Int = 0,
+    /** Of those, the ones that answered. */
+    val live: Int = 0,
+    /** Proven-dead profiles removed from the store. */
+    val deadRemoved: Int = 0,
+    /** Fresh TCP delays written (real-verified servers keep theirs). */
+    val delaysUpdated: Int = 0,
+)
+
 /** One entry of the bundled fallback snapshot (assets/vpn5g/fallback_servers.json). */
 data class FallbackEntry(
     val uri: String? = null,

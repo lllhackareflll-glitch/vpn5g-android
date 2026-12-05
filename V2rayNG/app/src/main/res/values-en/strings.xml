@@ -175,6 +175,9 @@
     <string name="vpn5g_always_on_on">On — the system keeps the tunnel itself</string>
     <string name="vpn5g_always_on_off">Off — turn it on in system settings for a more stable connection</string>
     <string name="vpn5g_always_on_unknown">Status unknown — check in system settings</string>
+    <string name="vpn5g_guard_title">Connection stability</string>
+    <string name="vpn5g_guard_battery">Battery use is restricted — set it to Unrestricted so the VPN survives closing the app</string>
+    <string name="vpn5g_guard_alarm">Exact alarms are not allowed — allow them so the VPN survives closing the app</string>
     <string name="vpn5g_per_app_open">Choose apps</string>
     <string name="vpn5g_startup_text_01">Checking the security of the connection...</string>
     <string name="vpn5g_startup_text_02">Preparing the secure tunnel...</string>

@@ -134,6 +134,7 @@ import com.v2ray.ang.handler.vpn5g.Vpn5gBatteryOptimization
 import com.v2ray.ang.handler.vpn5g.Vpn5gConnectEvent
 import com.v2ray.ang.handler.vpn5g.Vpn5gConnectMode
 import com.v2ray.ang.handler.vpn5g.Vpn5gConnectState
+import com.v2ray.ang.handler.vpn5g.Vpn5gConnectionGuard
 import com.v2ray.ang.handler.vpn5g.Vpn5gConnectionPersistence
 import com.v2ray.ang.handler.vpn5g.Vpn5gConstants
 import com.v2ray.ang.handler.vpn5g.Vpn5gCountryGroups
@@ -420,6 +421,14 @@ data class Vpn5gHomeUiState(
      * the system's always-on VPN, false = it is not, null = the
      * status could not be read (never a false on/off). */
     val alwaysOnVpn: Boolean? = null,
+    /**
+     * Connection-guard status (v1.1.40): the OS settings that decide
+     * whether the daemon survives a recents swipe (battery exemption +
+     * exact-alarm grant). OK = nothing missing; anything else renders
+     * the guard row in the drawer. Read from the system, never guessed.
+     */
+    val connectionGuard: Vpn5gConnectionGuard.GuardStatus =
+        Vpn5gConnectionGuard.GuardStatus.OK,
     /** Interstitial ad currently on screen, or null (v1.1.15). */
     val interstitialAd: Vpn5gAds.InterstitialAdUi? = null,
     /** Expanded locked-country group keys in Premium (v1.1.15); persisted. */
@@ -2015,6 +2024,40 @@ class Vpn5gHomeViewModel(application: Application) : AndroidViewModel(applicatio
                         }
                     }
                 }
+                // v1.1.40 (publish-first): the full refresh published
+                // in seconds; the TCP sweep verifies the stored list
+                // behind it — dead servers are removed and fresh delays
+                // written without ever re-blocking the list. Reload the
+                // list when the sweep changed anything. The selected
+                // server is protected while the VPN runs (the tunnel
+                // state is the authority); when idle a dead selected
+                // server is dropped like any other.
+                if (!fast && !result.offline) {
+                    viewModelScope.launch(Dispatchers.IO) {
+                        val protected = if (_uiState.value.isRunning) {
+                            MmkvManager.getSelectServer()
+                        } else {
+                            null
+                        }
+                        val sweep = runCatching {
+                            Vpn5gSync.sweepStoredServers(protected)
+                        }.getOrNull()
+                        if (sweep != null &&
+                            (sweep.deadRemoved > 0 || sweep.delaysUpdated > 0) &&
+                            isActive
+                        ) {
+                            val reloaded = runCatching {
+                                Vpn5gSync.loadGroupedServers(
+                                    forceFreeTier = tamperDetected
+                                )
+                            }.getOrElse { emptyList() }
+                            if (reloaded.isNotEmpty()) {
+                                _uiState.update { it.copy(countries = reloaded) }
+                                refreshSelection()
+                            }
+                        }
+                    }
+                }
                 // v1.1.25: no startup auto-connect (user tap only).
             } catch (e: Exception) {
                 LogUtil.e(AppConfig.TAG, "Vpn5gHomeViewModel: refresh failed", e)
@@ -2592,6 +2635,19 @@ class Vpn5gHomeViewModel(application: Application) : AndroidViewModel(applicatio
         val status = Vpn5gAlwaysOnVpn.isAlwaysOnVpn(getApplication<Application>())
         if (status != _uiState.value.alwaysOnVpn) {
             _uiState.update { it.copy(alwaysOnVpn = status) }
+        }
+    }
+
+    /**
+     * Connection-guard status (v1.1.40): re-read on every return to the
+     * foreground, so the drawer row is current after the user toggles a
+     * setting. The read never throws — an unreadable status warns
+     * (see Vpn5gConnectionGuard), never a false OK.
+     */
+    fun refreshConnectionGuard() {
+        val status = Vpn5gConnectionGuard.readStatus(getApplication<Application>())
+        if (status != _uiState.value.connectionGuard) {
+            _uiState.update { it.copy(connectionGuard = status) }
         }
     }
 
@@ -4569,6 +4625,9 @@ class Vpn5gMainActivity : HelperBaseComponentActivity() {
         // v1.1.36 (item 8c): the Always-on row is re-read here too,
         // so it is current after the user toggles it in Settings.
         viewModel.refreshAlwaysOnVpnStatus()
+        // v1.1.40: the connection-guard row is re-read here too, so
+        // it disappears as soon as the user grants the setting.
+        viewModel.refreshConnectionGuard()
         // v1.1.22 (fix #4): the subscription status and the locks must
         // never be stale after a return to the app — refresh them
         // (debounced inside; the server row is best-effort).
@@ -4905,6 +4964,33 @@ class Vpn5gMainActivity : HelperBaseComponentActivity() {
                                 R.string.toast_system_vpn_settings_unavailable,
                                 Toast.LENGTH_SHORT,
                             ).show()
+                        }
+                    },
+                    // v1.1.40: connection guard — opens the first missing
+                    // OS setting (battery exemption, then exact alarm).
+                    // Never crashes when the screen is missing on an OEM
+                    // build; nothing to open when the guard is OK.
+                    onOpenGuardSettings = {
+                        drawerScope.launch { drawerState.close() }
+                        val intent = Vpn5gConnectionGuard.settingsIntent(
+                            uiState.connectionGuard,
+                            this@Vpn5gMainActivity,
+                        )
+                        if (intent != null) {
+                            runCatching {
+                                startActivity(intent)
+                            }.onFailure { e ->
+                                LogUtil.e(
+                                    AppConfig.TAG,
+                                    "Cannot open connection guard settings",
+                                    e,
+                                )
+                                Toast.makeText(
+                                    this@Vpn5gMainActivity,
+                                    R.string.toast_system_vpn_settings_unavailable,
+                                    Toast.LENGTH_SHORT,
+                                ).show()
+                            }
                         }
                     },
                     // v1.1.38: remote menu items in the drawer — close

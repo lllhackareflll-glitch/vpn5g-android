@@ -766,6 +766,9 @@
     <string name="vpn5g_always_on_on">فعال است — سیستم خودش تونل را نگه می‌دارد</string>
     <string name="vpn5g_always_on_off">خاموش است — برای پایداری بیشتر، از تنظیمات سیستم روشن کنید</string>
     <string name="vpn5g_always_on_unknown">وضعیت نامشخص — از تنظیمات سیستم بررسی کنید</string>
+    <string name="vpn5g_guard_title">پایداری اتصال</string>
+    <string name="vpn5g_guard_battery">مصرف باتری محدود است — برای اینکه با بستن اپ قطع نشود، «بدون محدودیت» را فعال کنید</string>
+    <string name="vpn5g_guard_alarm">هشدار دقیق مجاز نیست — برای اینکه با بستن اپ قطع نشود، آن را مجاز کنید</string>
     <string name="vpn5g_per_app_open">انتخاب برنامه‌ها</string>
 
     <!-- v1.1.15: rotating startup texts (verbatim), Premium top, gift button, ads, tamper -->
