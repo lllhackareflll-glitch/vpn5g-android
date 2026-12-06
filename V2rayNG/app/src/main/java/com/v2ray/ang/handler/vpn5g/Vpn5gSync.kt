@@ -67,7 +67,25 @@ object Vpn5gSync {
                 LogUtil.e(AppConfig.TAG, "Vpn5gSync: parse failed", e)
                 null
             } ?: return@mapNotNull null
-            profile.country = candidate.country
+            // v1.1.41 (item 5): no name except the user's own bot may
+            // appear on a config. Derive the country from the RAW
+            // remark first — the remark is the only place a direct
+            // GitHub source's country lives — store it on the
+            // profile, then replace the remark with the deterministic
+            // bot name. The live list already ships neutral remarks
+            // (countryFromRemark finds nothing in a bot name), so
+            // this is a no-op there. The dedupe key does not include
+            // the remark, so real-ping identities survive the rename.
+            val remarkCountry = Vpn5gGeoIp.countryFromRemark(profile.remarks)
+            profile.country = if (
+                (candidate.country.isBlank() || candidate.country == "بین‌الملل") &&
+                remarkCountry != null
+            ) {
+                remarkCountry.nameFa
+            } else {
+                candidate.country
+            }
+            profile.remarks = Vpn5gConfigName.pickName(candidate.uri)
             profile to candidate
         }
 
@@ -1098,13 +1116,27 @@ object Vpn5gSync {
                 guid to profile
             }
             if (entries.isEmpty()) return@withContext Vpn5gSweepResult()
-            val guidByKey = entries.associate { (guid, profile) ->
+            // v1.1.41 (item 10, smart battery): the sweep re-pings at
+            // most SWEEP_MAX_CANDIDATES per round, unmeasured first —
+            // a full-pool re-ping every launch is pure battery burn.
+            // Servers not pinged keep their stored delay and are
+            // never removed (planSweepApply only removes guids this
+            // round pinged-and-found-dead), so the pool never shrinks
+            // because of the bound; the warm probe covers the rest
+            // while idle.
+            val delayOf = { guid: String ->
+                MmkvManager.decodeServerAffiliationInfo(guid)?.testDelayMillis ?: 0L
+            }
+            val ordered = entries.sortedWith(
+                compareBy({ delayOf(it.first) != 0L }, { delayOf(it.first) > 0L })
+            ).take(Vpn5gSweepBounds.SWEEP_MAX_CANDIDATES)
+            val guidByKey = ordered.associate { (guid, profile) ->
                 Vpn5gServerValidator.dedupeKey(profile) to guid
             }
             // tcpPingCandidates only reads profile.server/port, never
             // the candidate's uri/country — the sweep has no source
             // URL to attach, so it passes an empty placeholder.
-            val pairs = entries.map { (_, profile) ->
+            val pairs = ordered.map { (_, profile) ->
                 profile to Candidate(uri = "", country = profile.country)
             }
             val (live, unpinged) = tcpPingCandidates(pairs)
@@ -1120,7 +1152,7 @@ object Vpn5gSync {
                     measured[guid] = delay
                 }
             }
-            val pingedGuids = entries.map { (guid, _) -> guid }.toSet()
+            val pingedGuids = ordered.map { (guid, _) -> guid }.toSet()
             (pingedGuids - liveGuids - unpingedGuids).forEach { guid ->
                 measured[guid] = -1L
             }
@@ -1128,7 +1160,7 @@ object Vpn5gSync {
             // apply only to guids still in the store.
             val currentGuids = MmkvManager.decodeServerList(subId).toSet()
             val realKeys = Vpn5gRealPing.loadRealPingKeys()
-            val realPingGuids = entries
+            val realPingGuids = ordered
                 .filter { (_, profile) ->
                     Vpn5gServerValidator.dedupeKey(profile) in realKeys
                 }

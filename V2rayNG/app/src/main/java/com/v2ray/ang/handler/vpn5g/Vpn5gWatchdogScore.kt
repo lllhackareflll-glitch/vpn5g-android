@@ -50,6 +50,20 @@ object Vpn5gWatchdogScore {
         return next.coerceIn(0.0, WATCHDOG_DROP_SCORE)
     }
 
+    /**
+     * Next score after one probe verdict, with the real-traffic signal
+     * (v1.1.41, item 6, governing rule): any real traffic through the
+     * tunnel in the window is proof of life — the score resets to 0
+     * whatever the probe said. A probe failure only accumulates while
+     * the tunnel carries nothing; a slow-but-alive server must never
+     * be torn down by a probe timeout.
+     */
+    fun nextScore(
+        current: Double,
+        verdict: Vpn5gTunnelCheck.Verdict,
+        trafficSeen: Boolean,
+    ): Double = if (trafficSeen) 0.0 else nextScore(current, verdict)
+
     /** True when the score says the tunnel is dead and must drop. */
     fun shouldDrop(score: Double): Boolean = score >= WATCHDOG_DROP_SCORE
 

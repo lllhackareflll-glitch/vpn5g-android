@@ -71,9 +71,15 @@ object Vpn5gTunnelCheck {
      * per-probe budget would eat the sub-2-second failover budget
      * Aref ordered; a healthy tunnel answers an exit-IP fetch
      * well inside 1.5 s, and a slow answer is itself a failure
-     * signal the leaky bucket weighs).
+     * signal the leaky bucket weighs). 3 s again since v1.1.41
+     * (item 6): on a slow free server a 1.5 s fetch routinely
+     * timed out even though the tunnel was alive and passing user
+     * traffic — two such timeouts dropped the tunnel ~4 s after
+     * connect. The traffic gate (Vpn5gTunnelLiveness) is the real
+     * fix; the longer timeout stops the probe itself from crying
+     * wolf on slow-but-alive servers.
      */
-    private const val WATCHDOG_PROBE_TIMEOUT_MS = 1_500
+    private const val WATCHDOG_PROBE_TIMEOUT_MS = 3_000
     /** How many fetch rounds verify() tries before giving up on a server. */
     private const val MAX_VERIFY_ROUNDS = 3
     /** Pause between fetch rounds. */

@@ -97,4 +97,14 @@ class Vpn5gConnectionPersistenceTest {
         assertTrue(Vpn5gConnectionPersistence.shouldRetakeAfterRevoke(true))
         assertFalse(Vpn5gConnectionPersistence.shouldRetakeAfterRevoke(false))
     }
+
+    @Test
+    fun test_system_start_only_for_persistent_session() {
+        // v1.1.41 (item 7): a manual disconnect clears the flag, so
+        // a START_STICKY restart after a process kill — or a stale
+        // recents-swipe alarm — never brings back a session the user
+        // ended by hand. A persistent session may be retaken.
+        assertTrue(Vpn5gConnectionPersistence.shouldAllowSystemStart(true))
+        assertFalse(Vpn5gConnectionPersistence.shouldAllowSystemStart(false))
+    }
 }

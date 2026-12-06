@@ -19,6 +19,7 @@ import com.v2ray.ang.contracts.Tun2SocksControl
 import com.v2ray.ang.core.CoreServiceManager
 import com.v2ray.ang.handler.AppLocaleManager
 import com.v2ray.ang.handler.MmkvManager
+import com.v2ray.ang.handler.vpn5g.Vpn5gConnectionPersistence
 import com.v2ray.ang.handler.vpn5g.Vpn5gRouting
 import com.v2ray.ang.handler.NotificationManager
 import com.v2ray.ang.handler.SettingsManager
@@ -125,6 +126,30 @@ class CoreVpnService : VpnService(), ServiceControl {
         if (isSystemVpnStart) {
             unlockStart()
         }
+        // v1.1.41 (item 7, manual stop must stick): a SYSTEM restart —
+        // a START_STICKY restart after a process kill, an Always-on
+        // VPN restart, or a stale recents-swipe alarm — may only start
+        // the core for a live persistent session. A manual disconnect
+        // clears the flag, so the system never resurrects a session
+        // the user ended by hand. The entry path stays intact (the
+        // intent is accepted and handled, the service stops cleanly)
+        // and the return is START_NOT_STICKY, which is also what the
+        // sticky rule requires when the service is not running. A
+        // fresh user connect is unaffected: it arrives as an explicit
+        // app-initiated intent, and beginConnect sets the flag
+        // synchronously before starting the service.
+        if (isSystemVpnStart &&
+            !Vpn5gConnectionPersistence.shouldAllowSystemStart(
+                Vpn5gConnectionPersistence.isPersistentConnection()
+            )
+        ) {
+            LogUtil.i(
+                AppConfig.TAG,
+                "StartCore-VPN: system restart with no persistent session — not starting",
+            )
+            stopSelf()
+            return START_NOT_STICKY
+        }
         if (!tryLockStart()) {
             LogUtil.w(AppConfig.TAG, "StartCore-VPN: Start already in progress")
             return START_NOT_STICKY
@@ -136,6 +161,17 @@ class CoreVpnService : VpnService(), ServiceControl {
             stopSelf()
             return START_NOT_STICKY
         }
+        // v1.1.41 (item 7): every start that reaches here is a live
+        // user/app-initiated session — record it as persistent NOW,
+        // synchronously, before the core starts. The tile, widget,
+        // Tasker shortcut and upstream MainActivity starts never go
+        // through Vpn5gMainActivity.beginConnect, so the flag cannot
+        // only be set there; without this, a tile-started session
+        // would have no persistent flag and a later system restart
+        // would (correctly, per the gate above) refuse to restore
+        // it. Cleared only by a manual disconnect or the 30-minute
+        // timer, as before.
+        Vpn5gConnectionPersistence.setPersistentConnection(true)
         startService()
         return START_STICKY
     }

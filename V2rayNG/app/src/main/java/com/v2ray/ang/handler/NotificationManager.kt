@@ -36,8 +36,11 @@ object NotificationManager {
     private const val NOTIFICATION_ICON_THRESHOLD = 3000
     /** Speed poll interval (v1.1.14): ~1 s so the floating speeds feel live. */
     private const val QUERY_INTERVAL_MS = 1000L
+    /** Notification text posts at most this often (v1.1.41, item 10). */
+    private const val NOTIFICATION_TEXT_UPDATE_MIN_INTERVAL_MS = 2_000L
 
     private var lastQueryTime = 0L
+    private var lastNotificationUpdateMs = 0L
 
     /**
      * Screen-off mute (v1.1.33): while true, the speed job keeps
@@ -353,8 +356,25 @@ object NotificationManager {
         if (coreAnswered) {
             Vpn5gDaemonHeartbeat.writeCoreAlive(queryTime)
         }
+        // v1.1.41 (items 4 + 6): the real-traffic stamp — proxy bytes
+        // in this round prove the tunnel REALLY works. Direct
+        // (bypassed) bytes never count: they do not go through the
+        // tunnel. The drop decisions read this stamp, never the
+        // connected flag or the service merely running.
+        if (proxyTotal > 0L) {
+            Vpn5gDaemonHeartbeat.writeTrafficSeen(queryTime)
+        }
         CoreServiceManager.noteStatsRound(coreAnswered)
-        if (!screenOff && (!zeroSpeed || !lastZeroSpeed)) {
+        // v1.1.41 (item 10): the notification TEXT updates at most
+        // every 2 s (the stats query itself stays 1 s) — a
+        // notification post every second is pure battery burn for a
+        // number nobody reads that fast. A zero/non-zero flip always
+        // updates immediately, so a dead tunnel still shows 0 B/s
+        // at once.
+        val stateFlipped = zeroSpeed != lastZeroSpeed
+        if (!screenOff && (!zeroSpeed || !lastZeroSpeed) &&
+            (stateFlipped || queryTime - lastNotificationUpdateMs >= NOTIFICATION_TEXT_UPDATE_MIN_INTERVAL_MS)
+        ) {
             // v1.1.14: TUNNEL-ONLY speeds with Persian labels — the
             // bypassed (direct) traffic is never shown, and nothing is
             // shown when the tunnel counter is unavailable (zeroSpeed
@@ -371,6 +391,7 @@ object NotificationManager {
                     "${downBps.toSpeedString()}↓"
             }
             updateNotification(text, proxyTotal, directTotal)
+            lastNotificationUpdateMs = queryTime
         }
         lastQueryTime = queryTime
         return zeroSpeed

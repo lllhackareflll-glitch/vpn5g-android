@@ -148,7 +148,11 @@ import com.v2ray.ang.handler.vpn5g.Vpn5gConstants.WATCHDOG_PROBE_INTERVAL_TICKS
 import com.v2ray.ang.handler.vpn5g.Vpn5gDaemonHeartbeat
 import com.v2ray.ang.handler.vpn5g.Vpn5gFailoverPick
 import com.v2ray.ang.handler.vpn5g.Vpn5gInstagramSafeMode
+import com.v2ray.ang.handler.vpn5g.Vpn5gLanguagePicker
 import com.v2ray.ang.handler.vpn5g.Vpn5gStandbyLiveness
+import com.v2ray.ang.handler.vpn5g.Vpn5gSweepBounds
+import com.v2ray.ang.handler.vpn5g.Vpn5gSwitchFallback
+import com.v2ray.ang.handler.vpn5g.Vpn5gTunnelLiveness
 import com.v2ray.ang.handler.vpn5g.Vpn5gWatchdogScore
 import com.v2ray.ang.handler.vpn5g.Vpn5gCountryUi
 import com.v2ray.ang.handler.vpn5g.Vpn5gCrashHandler
@@ -180,6 +184,9 @@ import com.v2ray.ang.handler.vpn5g.Vpn5gTimer
 import com.v2ray.ang.handler.vpn5g.Vpn5gTunnelCheck
 import com.v2ray.ang.handler.vpn5g.Vpn5gVolumeStore
 import com.v2ray.ang.helper.MessageHelper
+import com.v2ray.ang.service.CoreVpnService
+import com.v2ray.ang.service.SessionResurrection
+import com.v2ray.ang.service.TaskRemovedRestart
 import com.v2ray.ang.ui.base.HelperBaseComponentActivity
 import com.v2ray.ang.ui.compose.ThemeManager
 import com.v2ray.ang.ui.compose.colorPing
@@ -460,6 +467,8 @@ data class Vpn5gHomeUiState(
     /** Stored language code ("auto" = system), for the drawer (v1.1.21). */
     /** v1.1.22: default locale is Persian (fa), not "auto". */
     val languageCode: String = "fa",
+    /** First-launch language picker visible (v1.1.41, item 11a). */
+    val showLanguagePicker: Boolean = false,
     /** Stored theme mode ("0" = system, "1" = light, "2" = dark). */
     val themeMode: String = "0",
 )
@@ -532,6 +541,21 @@ class Vpn5gHomeViewModel(application: Application) : AndroidViewModel(applicatio
     private var startupRealProgress: Float = 0f
     private var startupWorkDone: Boolean = false
     private var startupGateJob: Job? = null
+
+    /** Startup progress ticker (v1.1.41, item 1): republishes the gated bar while work runs. */
+    private var startupTickerJob: Job? = null
+
+    /** Atomic-switch watchdog (v1.1.41, item 2): reverts to the previous working server. */
+    private var switchWatchdogJob: Job? = null
+    private var previousWorkingGuid: String? = null
+    private var switchStartedAtMs: Long = 0L
+
+    /** Daemon resync on resume (v1.1.41, item 3): MMKV fallback when no reply arrives. */
+    private var daemonResyncJob: Job? = null
+    private var daemonReplyReceived: Boolean = false
+
+    /** Last wall-clock ms a UI standby probe round ran (v1.1.41, item 10). */
+    private var standbyLastProbeMs: Long = 0L
 
     /** Periodic tunnel re-verification while connected (v1.1.4 §7). */
     private var reverifyJob: Job? = null
@@ -840,6 +864,38 @@ class Vpn5gHomeViewModel(application: Application) : AndroidViewModel(applicatio
     fun setLanguage(code: String) {
         AppLocaleManager.setApplicationLanguage(code)
         _uiState.update { it.copy(languageCode = code) }
+        // v1.1.41 (item 11c): the activity recreates, but the
+        // ViewModel survives — re-resolve every resolved string it
+        // holds, or the home keeps the old language's texts.
+        refreshLocalizedState()
+    }
+
+    /**
+     * First-launch language pick (v1.1.41, item 11a): persist the
+     * choice, open the app in it, and only then start the startup
+     * sync. The picker is shown once; the stored choice is the
+     * marker.
+     */
+    fun chooseLanguage(code: String) {
+        setLanguage(code)
+        _uiState.update { it.copy(showLanguagePicker = false) }
+        runStartupSync()
+    }
+
+    /**
+     * Re-resolves ViewModel-held display strings after a language
+     * change (v1.1.41, item 11c). The operator label is re-detected
+     * and the transient tunnel message is cleared — the composable
+     * derives the default message from the connect state, so the
+     * next render shows the new locale. Server-provided strings
+     * (notice, announcement, plans) are not locale-dependent.
+     */
+    private fun refreshLocalizedState() {
+        val operator = Vpn5gOperator.detect(getApplication())
+        Vpn5gOperator.storeCurrentKey(operator.key)
+        _uiState.update {
+            it.copy(operatorLabel = operator.labelFa, tunnelMessage = null)
+        }
     }
 
     /**
@@ -970,7 +1026,19 @@ class Vpn5gHomeViewModel(application: Application) : AndroidViewModel(applicatio
             // list is never empty on entry. v1.1.15: with a cached list
             // the home opens fast and the refresh runs in the
             // background instead of blocking entry.
-            runStartupSync()
+            // v1.1.41 (item 11a): first launch asks the language
+            // FIRST — the app opens only after the user picks. The
+            // choice is remembered in PREF_LANGUAGE, so this runs
+            // once; the pick calls chooseLanguage, which starts the
+            // sync.
+            if (Vpn5gLanguagePicker.isFirstLaunch(
+                    MmkvManager.decodeSettingsString(AppConfig.PREF_LANGUAGE)
+                )
+            ) {
+                _uiState.update { it.copy(showLanguagePicker = true) }
+            } else {
+                runStartupSync()
+            }
         }
 
         // Restore the manual server pick (v1.1.5 §3): the choice survives
@@ -1142,6 +1210,19 @@ class Vpn5gHomeViewModel(application: Application) : AndroidViewModel(applicatio
                 ) {
                     continue
                 }
+                // v1.1.41 (item 10, smart battery): only probe when
+                // the queue actually needs it — a full, freshly
+                // probed queue is never re-measured.
+                val probeNowMs = System.currentTimeMillis()
+                val probeDecision = Vpn5gSweepBounds.shouldProbeStandby(
+                    tunnelUp = true,
+                    queueSize = standbyQueue.size,
+                    queueFresh = probeNowMs - standbyLastProbeMs <
+                        Vpn5gSweepBounds.STANDBY_PROBE_INTERVAL_MS,
+                    lastProbeMs = standbyLastProbeMs,
+                    nowMs = probeNowMs,
+                )
+                if (probeDecision != Vpn5gSweepBounds.StandbyProbeDecision.PROBE) continue
                 val currentGuid = MmkvManager.getSelectServer()
                 // v1.1.34 (Instagram Safe Mode): the standby queue
                 // only ever holds pinned-country servers while the
@@ -1172,6 +1253,7 @@ class Vpn5gHomeViewModel(application: Application) : AndroidViewModel(applicatio
                     }
                 }.awaitAll()
                 standbyQueue = Vpn5gStandbyLiveness.rankQueue(results)
+                standbyLastProbeMs = System.currentTimeMillis()
                 // v1.1.33: persist the queue so the daemon failover
                 // pick (tier 0) can use it with this process dead.
                 Vpn5gStandbyLiveness.persistQueue(standbyQueue)
@@ -1501,6 +1583,19 @@ class Vpn5gHomeViewModel(application: Application) : AndroidViewModel(applicatio
             startupStartedAtMs = System.currentTimeMillis()
             startupRealProgress = 0f
             startupWorkDone = false
+            // v1.1.41 (item 1): the bar must climb from the START —
+            // republish the gated progress every 150 ms while the
+            // work runs, so a slow fetch/enrich step (which publishes
+            // nothing while it runs) can never freeze the bar at
+            // ~11%. The gate job below takes over once the work is
+            // done; the ticker exits on its own then.
+            startupTickerJob?.cancel()
+            startupTickerJob = viewModelScope.launch {
+                while (isActive && !startupWorkDone) {
+                    publishGatedStartupProgress()
+                    delay(150L)
+                }
+            }
             _uiState.update { it.copy(startupError = false) }
             publishStartupProgress(
                 Vpn5gStartupProgress.fraction(
@@ -1650,6 +1745,8 @@ class Vpn5gHomeViewModel(application: Application) : AndroidViewModel(applicatio
         // v1.1.32: a retry gets its own minimum-display window.
         startupGateJob?.cancel()
         startupGateJob = null
+        startupTickerJob?.cancel()
+        startupTickerJob = null
         startupStartedAtMs = System.currentTimeMillis()
         startupRealProgress = 0f
         startupWorkDone = false
@@ -2314,6 +2411,23 @@ class Vpn5gHomeViewModel(application: Application) : AndroidViewModel(applicatio
      * runs at a time; a new tap cancels the previous one.
      */
     fun beginConnect(userInitiated: Boolean = false) {
+        // v1.1.41 (item 7): record the session as persistent NOW,
+        // synchronously, before the chain starts — a manual
+        // disconnect later clears it; every resurrection path reads
+        // it at fire time. (The service also sets it on start; this
+        // covers the window between the tap and the service start.)
+        Vpn5gConnectionPersistence.setPersistentConnection(true)
+        // v1.1.41 (item 8): optimistic toggle — the button shows the
+        // requested state at once, before the chain's subscription
+        // check (bounded 3 s) runs. The chain's own START transition
+        // is idempotent from here.
+        _uiState.update {
+            it.copy(
+                connectState = Vpn5gAutoConnect.transition(
+                    it.connectState, Vpn5gConnectEvent.START
+                ),
+            )
+        }
         // v1.1.15 (forced-ad rule): count user-initiated connects only.
         if (userInitiated) {
             completedSessions += 1
@@ -2604,7 +2718,30 @@ class Vpn5gHomeViewModel(application: Application) : AndroidViewModel(applicatio
 
     /** Re-read the daemon state when the Activity returns to the foreground. */
     fun refreshDaemonState() {
+        daemonReplyReceived = false
         MessageHelper.sendMsg2Service(getApplication(), AppConfig.MSG_REGISTER_CLIENT, "")
+        // v1.1.41 (item 3): if the daemon process is dead, no reply
+        // ever comes and the UI would keep stale isRunning. After a
+        // short timeout, resolve from the MMKV cross-process stamps
+        // instead — a fresh core-alive stamp (core answering, every
+        // mode) or a fresh watchdog heartbeat (AUTO mode) means the
+        // daemon is alive and the reply was lost; both stale means
+        // it is down.
+        daemonResyncJob?.cancel()
+        daemonResyncJob = viewModelScope.launch {
+            delay(Vpn5gConstants.DAEMON_RESYNC_TIMEOUT_MS)
+            if (daemonReplyReceived) return@launch
+            val resolved = Vpn5gDaemonHeartbeat.resolveState(
+                replyReceived = false,
+                replyRunning = false,
+                coreAliveFresh = Vpn5gDaemonHeartbeat.isCoreAliveFresh(),
+                heartbeatFresh = Vpn5gDaemonHeartbeat.isHeartbeatFresh(),
+            )
+            val running = resolved == Vpn5gDaemonHeartbeat.DaemonState.RUNNING
+            if (running != _uiState.value.isRunning) {
+                onRunningChanged(running)
+            }
+        }
     }
 
     /**
@@ -2820,6 +2957,17 @@ class Vpn5gHomeViewModel(application: Application) : AndroidViewModel(applicatio
         connectChainJob = null
         autoFailoverJob?.cancel()
         autoFailoverJob = null
+        // v1.1.41 (item 7): a manual disconnect ends EVERY restart
+        // path at once — cancel the switch watchdog (no revert may
+        // fire afterwards) and any scheduled recents-swipe restart
+        // alarms, and disarm the resurrection backstop, all
+        // synchronously. No stale alarm may fire afterwards.
+        switchWatchdogJob?.cancel()
+        switchWatchdogJob = null
+        TaskRemovedRestart.cancelScheduled(
+            getApplication(), CoreVpnService::class.java
+        )
+        SessionResurrection.disarm(getApplication())
         // v1.1.29: a manual disconnect ends EVERY recovery loop at
         // once — no pending failover may resume, no standby queue
         // may be acted on, and no start may be emitted after this
@@ -2883,13 +3031,66 @@ class Vpn5gHomeViewModel(application: Application) : AndroidViewModel(applicatio
     }
 
     /** A server switch while connected: the tunnel is rebuilt and re-verified. */
-    fun markSwitching() {
+    fun markSwitching(previousGuid: String? = null) {
         _uiState.update {
             it.copy(
                 connectState = Vpn5gAutoConnect.transition(
                     it.connectState, Vpn5gConnectEvent.RESTARTING
                 ),
             )
+        }
+        // v1.1.41 (item 2): a switch has a bounded watchdog — if the
+        // new server never comes back, revert to the previous working
+        // server automatically instead of hanging on «قطع». The
+        // watchdog is cancelled by onRunningChanged(true) when the
+        // new server lands, and by userDisconnect.
+        previousWorkingGuid = previousGuid
+        switchStartedAtMs = System.currentTimeMillis()
+        switchWatchdogJob?.cancel()
+        switchWatchdogJob = viewModelScope.launch {
+            delay(Vpn5gSwitchFallback.SWITCH_WATCHDOG_TIMEOUT_MS)
+            // The intermediate stop of a normal switch must not end
+            // the watch (the service stops, then starts on the new
+            // server); only the landing cancels it (onRunningChanged).
+            // Never fight an in-flight failover restart, and never
+            // fire after a manual disconnect.
+            if (_uiState.value.isRunning || failoverRestartInProgress ||
+                userStopRequested
+            ) {
+                return@launch
+            }
+            when (
+                Vpn5gSwitchFallback.decide(
+                    switchStartedAtMs, System.currentTimeMillis(),
+                    previousWorkingGuid != null
+                )
+            ) {
+                Vpn5gSwitchFallback.Decision.WAIT -> Unit
+                Vpn5gSwitchFallback.Decision.FALLBACK_TO_PREVIOUS -> {
+                    val previous = previousWorkingGuid ?: return@launch
+                    LogUtil.i(
+                        AppConfig.TAG,
+                        "Vpn5gHomeViewModel: switch watchdog expired; reverting to previous server",
+                    )
+                    setManualServer(previous)
+                    _failoverEvent.emit(previous)
+                }
+                Vpn5gSwitchFallback.Decision.GIVE_UP -> {
+                    LogUtil.i(
+                        AppConfig.TAG,
+                        "Vpn5gHomeViewModel: switch watchdog expired with no previous server; landing FAILED",
+                    )
+                    tunnelFailedStop = true
+                    _uiState.update {
+                        it.copy(
+                            connectState = Vpn5gAutoConnect.transition(
+                                it.connectState, Vpn5gConnectEvent.VERIFY_FAILED
+                            ),
+                        )
+                    }
+                    LauncherManager.stopService(getApplication())
+                }
+            }
         }
     }
 
@@ -3656,6 +3857,18 @@ class Vpn5gHomeViewModel(application: Application) : AndroidViewModel(applicatio
     }
 
     private fun onRunningChanged(running: Boolean) {
+        // v1.1.41 (item 3): a daemon reply arrived — the resume
+        // resync timeout must not fire afterwards.
+        daemonReplyReceived = true
+        daemonResyncJob?.cancel()
+        daemonResyncJob = null
+        // v1.1.41 (item 2): the new server landed — the switch
+        // watchdog is done. (The intermediate stop of a switch does
+        // NOT cancel it; only the landing does.)
+        if (running) {
+            switchWatchdogJob?.cancel()
+            switchWatchdogJob = null
+        }
         val app = getApplication<Application>()
         if (running) {
             // v1.1.18: the service is back — a disconnect in flight
@@ -4090,10 +4303,28 @@ class Vpn5gHomeViewModel(application: Application) : AndroidViewModel(applicatio
                 // tunnels at once, so this short-timeout serial
                 // order over the health-ranked list is the honest
                 // equivalent of parallel attempts.
-                val result = Vpn5gTunnelCheck.verify(
+                var result = Vpn5gTunnelCheck.verify(
                     baselineIp,
                     Vpn5gAutoConnect.verifyTimeoutMsForAttempt(triedGuids.size),
                 )
+                // v1.1.41 (item 6, governing rule): a failed probe
+                // does not prove a dead tunnel — if the daemon is
+                // passing real traffic right now, the tunnel is
+                // alive and the probe was the thing that failed.
+                // Re-verify once instead of dropping a working
+                // server and blacklisting it for 6h.
+                if (result.verdict != Vpn5gTunnelCheck.Verdict.VERIFIED &&
+                    Vpn5gDaemonHeartbeat.isTrafficFresh()
+                ) {
+                    LogUtil.i(
+                        AppConfig.TAG,
+                        "Vpn5gHomeViewModel: tunnel verify failed but traffic is flowing; re-verifying once",
+                    )
+                    result = Vpn5gTunnelCheck.verify(
+                        baselineIp,
+                        Vpn5gAutoConnect.verifyTimeoutMsForAttempt(triedGuids.size),
+                    )
+                }
                 when (result.verdict) {
                     Vpn5gTunnelCheck.Verdict.VERIFIED -> {
                         // v1.1.14: this server proved itself on the
@@ -4473,7 +4704,15 @@ class Vpn5gHomeViewModel(application: Application) : AndroidViewModel(applicatio
             ) {
                 return@launch
             }
-            watchdogScore = Vpn5gWatchdogScore.nextScore(watchdogScore, result.verdict)
+            // v1.1.41 (item 6, governing rule): the score is
+            // traffic-aware — any real traffic through the tunnel
+            // resets it to 0, whatever the probe said. A probe
+            // failure only accumulates while the tunnel carries
+            // nothing.
+            watchdogScore = Vpn5gWatchdogScore.nextScore(
+                watchdogScore, result.verdict,
+                Vpn5gDaemonHeartbeat.isTrafficFresh()
+            )
             if (Vpn5gWatchdogScore.needsConfirm(watchdogScore)) {
                 delay(WATCHDOG_CONFIRM_DELAY_MS)
                 if (!_uiState.value.isRunning ||
@@ -4482,9 +4721,15 @@ class Vpn5gHomeViewModel(application: Application) : AndroidViewModel(applicatio
                     return@launch
                 }
                 val confirm = Vpn5gTunnelCheck.probeOnce(baselineIp)
-                watchdogScore = Vpn5gWatchdogScore.nextScore(watchdogScore, confirm.verdict)
+                watchdogScore = Vpn5gWatchdogScore.nextScore(
+                    watchdogScore, confirm.verdict,
+                    Vpn5gDaemonHeartbeat.isTrafficFresh()
+                )
             }
-            if (Vpn5gWatchdogScore.shouldDrop(watchdogScore)) {
+            if (Vpn5gTunnelLiveness.shouldDrop(
+                    watchdogScore, Vpn5gDaemonHeartbeat.isTrafficFresh()
+                )
+            ) {
                 watchdogScore = 0.0
                 LogUtil.i(
                     AppConfig.TAG,
@@ -4704,6 +4949,16 @@ class Vpn5gMainActivity : HelperBaseComponentActivity() {
         // logged and the collector keeps running.
         LaunchedEffect(Unit) {
             viewModel.failoverEvent.collect { guid ->
+                // v1.1.41 (item 7): an emit from before a manual
+                // disconnect must never land after it — the
+                // disconnect wins over any in-flight failover.
+                if (!Vpn5gConnectionPersistence.isPersistentConnection()) {
+                    LogUtil.i(
+                        AppConfig.TAG,
+                        "Vpn5gMainActivity: failover event dropped — no persistent session",
+                    )
+                    return@collect
+                }
                 runCatching { requestServiceRestartOrStart(guid) }
                     .onFailure {
                         LogUtil.e(AppConfig.TAG, "Vpn5gMainActivity: failover start failed", it)
@@ -4774,6 +5029,17 @@ class Vpn5gMainActivity : HelperBaseComponentActivity() {
         // startup screen below can ask the same question — Back on
         // the entry screen used to leave the app silently).
         var showExitDialog by remember { mutableStateOf(false) }
+
+        // First-launch language picker (v1.1.41, item 11a): on
+        // first startup the user picks the language FIRST; only
+        // then does the app open, in that language. The pick is
+        // remembered, so this shows once.
+        if (uiState.showLanguagePicker) {
+            Vpn5gLanguagePickerScreen(
+                onLanguageChosen = { code -> viewModel.chooseLanguage(code) },
+            )
+            return
+        }
 
         // Startup sync screen (v1.1.14): real 0→100% server-update
         // progress — it REPLACES the old fixed 3-second splash, it does
@@ -5529,8 +5795,11 @@ class Vpn5gMainActivity : HelperBaseComponentActivity() {
             // the new server, and the pick survives the next connect.
             // The post-switch verification judges the server; the pick
             // itself is recorded without a pre-validation side effect.
+            // v1.1.41 (item 2): the current server is the previous
+            // working one — the switch watchdog reverts to it if the
+            // new server never comes back.
             viewModel.setManualServer(resolved)
-            viewModel.markSwitching()
+            viewModel.markSwitching(state.selectedGuid)
             viewModel.markRestarting()
             MmkvManager.setSelectServer(resolved)
             LauncherManager.restartService(this)

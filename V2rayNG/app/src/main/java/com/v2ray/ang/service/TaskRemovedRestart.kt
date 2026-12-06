@@ -3,6 +3,7 @@ package com.v2ray.ang.service
 import android.app.AlarmManager
 import android.app.PendingIntent
 import android.app.Service
+import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.os.Build
@@ -167,22 +168,94 @@ object TaskRemovedRestart {
         serviceClass: Class<out Service>,
         retry: Boolean,
     ): PendingIntent {
-        val intent = Intent(context, serviceClass)
+        // v1.1.41 (item 7): the alarm no longer targets the service
+        // directly. A direct foreground-service PendingIntent fires
+        // with NO flag check — an alarm armed on a recents swipe
+        // while persistent restarted the service even after the user
+        // disconnected in the meantime. The alarm now targets
+        // TaskRemovedRestartReceiver, which re-checks the persistent
+        // flag at FIRE time and only then starts the service.
+        val intent = Intent(context, TaskRemovedRestartReceiver::class.java).apply {
+            putExtra(EXTRA_SERVICE_CLASS, serviceClass.name)
+            putExtra(EXTRA_RETRY, retry)
+        }
         val requestCode =
             REQUEST_CODE + serviceClass.name.hashCode() + if (retry) 1 else 0
-        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            PendingIntent.getForegroundService(
-                context,
-                requestCode,
-                intent,
-                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        return PendingIntent.getBroadcast(
+            context,
+            requestCode,
+            intent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+    }
+
+    /**
+     * Cancels any scheduled restart alarms for [serviceClass]
+     * (v1.1.41, item 7): a manual disconnect cancels them
+     * synchronously, so no stale alarm can fire afterwards. Never
+     * throws.
+     */
+    fun cancelScheduled(context: Context, serviceClass: Class<out Service>) {
+        runCatching {
+            val alarmManager =
+                context.getSystemService(Context.ALARM_SERVICE) as? AlarmManager
+                    ?: return
+            alarmManager.cancel(restartPendingIntent(context, serviceClass, retry = false))
+            alarmManager.cancel(restartPendingIntent(context, serviceClass, retry = true))
+        }.onFailure { e ->
+            LogUtil.e(
+                AppConfig.TAG,
+                "TaskRemovedRestart: failed to cancel restart for " +
+                    serviceClass.simpleName,
+                e,
             )
-        } else {
-            PendingIntent.getService(
-                context,
-                requestCode,
-                intent,
-                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        }
+    }
+
+    internal const val EXTRA_SERVICE_CLASS = "task_removed_restart_service_class"
+    internal const val EXTRA_RETRY = "task_removed_restart_retry"
+}
+
+/**
+ * Recents-swipe restart receiver (v1.1.41, item 7): the alarm fires
+ * here, NOT directly on the service, so the persistent flag is
+ * re-checked at FIRE time. An alarm armed while persistent that
+ * fires after a manual disconnect does nothing — the session the
+ * user ended by hand never comes back. The service start itself
+ * stays idempotent (the existing start lock + foreground entry).
+ */
+class TaskRemovedRestartReceiver : BroadcastReceiver() {
+    override fun onReceive(context: Context?, intent: Intent?) {
+        if (context == null) return
+        val serviceClassName =
+            intent?.getStringExtra(TaskRemovedRestart.EXTRA_SERVICE_CLASS)
+                ?: return
+        val persistent = runCatching {
+            Vpn5gConnectionPersistence.isPersistentConnection()
+        }.getOrDefault(false)
+        if (!persistent) {
+            LogUtil.i(
+                AppConfig.TAG,
+                "TaskRemovedRestart: no persistent session at fire time, not restarting $serviceClassName",
+            )
+            return
+        }
+        val serviceClass = runCatching {
+            @Suppress("UNCHECKED_CAST")
+            Class.forName(serviceClassName) as Class<out Service>
+        }.getOrNull() ?: return
+        val serviceIntent = Intent(context, serviceClass)
+        runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                context.startForegroundService(serviceIntent)
+            } else {
+                context.startService(serviceIntent)
+            }
+        }.onFailure { e ->
+            LogUtil.e(
+                AppConfig.TAG,
+                "TaskRemovedRestart: failed to restart ${serviceClass.simpleName}",
+                e,
             )
         }
     }

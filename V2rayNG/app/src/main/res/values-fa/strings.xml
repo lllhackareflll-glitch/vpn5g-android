@@ -572,6 +572,7 @@
     <string name="connection_test_empty_message">جزئیاتی در دسترس نیست</string>
     <string name="value_unknown">ناشناخته</string>
     <string name="sub_info_open_support">باز کردن لینک پشتیبانی</string>
+    <string name="sub_info_traffic" translatable="false">%1$s / %2$s</string>
     <string name="sub_info_open_page">باز کردن صفحه اطلاعات اشتراک</string>
     <string name="sub_info_unlimited">نامحدود</string>
 
@@ -580,7 +581,7 @@
     <string name="vpn5g_update_body">نسخه‌ی %1$s منتشر شد؛ با یک کلیک بروزرسانی کن</string>
     <string name="vpn5g_update_button">بروزرسانی</string>
     <string name="vpn5g_update_later">بعداً</string>
-    <string name="vpn5g_update_downloading">در حال دانلود… %1$d٪</string>
+    <string name="vpn5g_update_downloading">در حال دانلود… %1$d%%</string>
     <string name="vpn5g_update_download_failed">دانلود ناموفق بود؛ دوباره تلاش کن</string>
 
     <string name="vpn5g_app_tagline">اینترنت آزاد، سریع و امن</string>
@@ -731,7 +732,7 @@
     <string name="vpn5g_promo_not_signed_in">برای فعال کردن کد، اول با ایمیل وارد شوید</string>
     <string name="vpn5g_persistent_reconnect_failed">اتصال پایدار برقرار نشد؛ دوباره وصل شوید</string>
     <string name="vpn5g_startup_updating">درحال بروزرسانی سرور</string>
-    <string name="vpn5g_startup_percent">%1$d٪</string>
+    <string name="vpn5g_startup_percent">%1$d%%</string>
     <string name="vpn5g_startup_no_server">هیچ سروری در دسترس نیست؛ اینترنت را بررسی کنید و دوباره تلاش کنید</string>
     <string name="vpn5g_speed_download">دانلود</string>
     <string name="vpn5g_speed_upload">آپلود</string>
@@ -957,6 +958,10 @@
     <string name="vpn5g_drawer_vpn_settings">تنظیمات VPN</string>
     <string name="vpn5g_drawer_usage">آمار مصرف</string>
     <string name="vpn5g_drawer_language">زبان</string>
+    <!-- First-launch language picker (v1.1.41, item 11a). -->
+    <string name="vpn5g_language_picker_title">زبان خود را انتخاب کنید</string>
+    <string name="vpn5g_language_picker_subtitle">برنامه به زبانی که انتخاب می‌کنید باز می‌شود.</string>
+    <string name="vpn5g_language_picker_default">پیشنهادی</string>
     <string name="vpn5g_drawer_appearance">ظاهر</string>
     <string name="vpn5g_drawer_appearance_system">سیستم</string>
     <string name="vpn5g_drawer_appearance_dark">تیره</string>

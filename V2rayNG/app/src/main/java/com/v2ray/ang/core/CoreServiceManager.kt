@@ -36,8 +36,10 @@ import com.v2ray.ang.handler.vpn5g.Vpn5gInstagramSafeMode
 import com.v2ray.ang.handler.vpn5g.Vpn5gRealPing
 import com.v2ray.ang.handler.vpn5g.Vpn5gServerValidator
 import com.v2ray.ang.handler.vpn5g.Vpn5gStandbyLiveness
+import com.v2ray.ang.handler.vpn5g.Vpn5gSweepBounds
 import com.v2ray.ang.handler.vpn5g.Vpn5gSync
 import com.v2ray.ang.handler.vpn5g.Vpn5gTunnelCheck
+import com.v2ray.ang.handler.vpn5g.Vpn5gTunnelLiveness
 import com.v2ray.ang.handler.vpn5g.Vpn5gWatchdogScore
 import com.v2ray.ang.helper.MessageHelper
 import com.v2ray.ang.service.DialerNativeService
@@ -123,6 +125,10 @@ object CoreServiceManager {
      * (persistent + AUTO); cancelled with it in [stopCoreLoop].
      */
     private var daemonStandbyJob: Job? = null
+
+    /** Last wall-clock ms a daemon standby round ran (v1.1.41, item 10). */
+    @Volatile
+    private var daemonStandbyLastProbeMs = 0L
 
     @Volatile
     private var daemonWatchdogScore = 0.0
@@ -679,20 +685,35 @@ object CoreServiceManager {
                 if (daemonBaselineIp == null) {
                     daemonBaselineIp = Vpn5gTunnelCheck.publicIpDirect()
                 }
+                // v1.1.41 (item 6, governing rule): the score is
+                // traffic-aware — any real traffic through the tunnel
+                // resets it to 0, whatever the probe said. A probe
+                // failure only accumulates while the tunnel carries
+                // nothing, so a slow-but-alive server is never torn
+                // down by a probe timeout.
+                val trafficFresh = Vpn5gDaemonHeartbeat.isTrafficFresh()
                 val first = Vpn5gTunnelCheck.probeOnce(daemonBaselineIp)
                 daemonWatchdogScore = Vpn5gWatchdogScore.nextScore(
-                    daemonWatchdogScore, first.verdict
+                    daemonWatchdogScore, first.verdict, trafficFresh
                 )
                 if (Vpn5gWatchdogScore.needsConfirm(daemonWatchdogScore)) {
                     delay(Vpn5gConstants.WATCHDOG_CONFIRM_DELAY_MS)
                     if (!isActive || !isRunning() || isReloading) continue
                     val confirm = Vpn5gTunnelCheck.probeOnce(daemonBaselineIp)
                     daemonWatchdogScore = Vpn5gWatchdogScore.nextScore(
-                        daemonWatchdogScore, confirm.verdict
+                        daemonWatchdogScore, confirm.verdict,
+                        Vpn5gDaemonHeartbeat.isTrafficFresh()
                     )
                 }
                 Vpn5gDaemonHeartbeat.writeHeartbeat()
-                if (Vpn5gWatchdogScore.shouldDrop(daemonWatchdogScore)) {
+                // v1.1.41 (item 6): the drop itself is gated on the
+                // same signal — a score at the threshold drops the
+                // tunnel only when no traffic was seen recently.
+                // A tunnel carrying bytes is alive by definition.
+                if (Vpn5gTunnelLiveness.shouldDrop(
+                        daemonWatchdogScore, Vpn5gDaemonHeartbeat.isTrafficFresh()
+                    )
+                ) {
                     daemonWatchdogScore = 0.0
                     daemonFailover()
                 }
@@ -909,6 +930,21 @@ object CoreServiceManager {
                 if (!isActive) break
                 if (!isRunning() || isReloading) continue
                 if (!daemonWatchdogGateOpen()) continue
+                // v1.1.41 (item 10, smart battery): only probe when
+                // the queue actually needs it — a full, freshly
+                // probed queue is never re-measured. The interval
+                // above is the outer bound; this decision is what
+                // stops the constant background loop.
+                val nowMs = System.currentTimeMillis()
+                val decision = Vpn5gSweepBounds.shouldProbeStandby(
+                    tunnelUp = true,
+                    queueSize = Vpn5gStandbyLiveness.loadQueue().size,
+                    queueFresh = nowMs - daemonStandbyLastProbeMs <
+                        Vpn5gSweepBounds.STANDBY_PROBE_INTERVAL_MS,
+                    lastProbeMs = daemonStandbyLastProbeMs,
+                    nowMs = nowMs,
+                )
+                if (decision != Vpn5gSweepBounds.StandbyProbeDecision.PROBE) continue
                 runCatching { daemonStandbyRound() }
                     .onFailure { e ->
                         LogUtil.e(
@@ -917,6 +953,7 @@ object CoreServiceManager {
                             e,
                         )
                     }
+                daemonStandbyLastProbeMs = System.currentTimeMillis()
             }
         }
     }

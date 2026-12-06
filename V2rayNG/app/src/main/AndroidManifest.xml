@@ -411,6 +411,13 @@
             android:name=".service.SessionResurrectionReceiver"
             android:exported="false" />
 
+        <!-- v1.1.41 (item 7): recents-swipe restart alarms fire here,
+             NOT directly on the service, so the persistent flag is
+             re-checked at fire time. -->
+        <receiver
+            android:name=".service.TaskRemovedRestartReceiver"
+            android:exported="false" />
+
         <service
             android:name=".service.QSTileService"
             android:exported="true"

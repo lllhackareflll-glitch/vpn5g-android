@@ -91,4 +91,21 @@ class Vpn5gWatchdogScoreTest {
         assertTrue(Vpn5gWatchdogScore.needsConfirm(1.5))
         assertFalse(Vpn5gWatchdogScore.needsConfirm(2.0))
     }
+
+    @Test
+    fun test_traffic_resets_score_to_zero() {
+        // v1.1.41 (item 6): any real traffic through the tunnel
+        // resets the score — a probe failure on a tunnel moving
+        // bytes is a slow probe, not a dead tunnel, and must never
+        // accumulate toward a drop.
+        assertEquals(0.0, Vpn5gWatchdogScore.nextScore(1.0, failed, trafficSeen = true))
+        assertEquals(0.0, Vpn5gWatchdogScore.nextScore(1.0, unknown, trafficSeen = true))
+        assertEquals(0.0, Vpn5gWatchdogScore.nextScore(1.0, verified, trafficSeen = true))
+    }
+
+    @Test
+    fun test_no_traffic_accumulates_as_before() {
+        assertEquals(1.0, Vpn5gWatchdogScore.nextScore(0.0, failed, trafficSeen = false))
+        assertEquals(2.0, Vpn5gWatchdogScore.nextScore(1.0, failed, trafficSeen = false))
+    }
 }

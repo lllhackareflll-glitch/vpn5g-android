@@ -724,7 +724,7 @@
     <string name="vpn5g_promo_not_signed_in">Kodu aktivləşdirmək üçün əvvəlcə e-poçt ilə daxil olun</string>
     <string name="vpn5g_persistent_reconnect_failed">Davamlı qoşulma qurula bilmədi; yenidən qoşulun</string>
     <string name="vpn5g_startup_updating">Serverlər yenilənir</string>
-    <string name="vpn5g_startup_percent">%1$d%</string>
+    <string name="vpn5g_startup_percent">%1$d%%</string>
     <string name="vpn5g_startup_no_server">Server yoxdur; interneti yoxlayın və yenidən cəhd edin</string>
     <string name="vpn5g_speed_download">Yükləmə</string>
     <string name="vpn5g_speed_upload">Göndərmə</string>
@@ -842,7 +842,7 @@
     <string name="vpn5g_update_body">%1$s versiyası çıxdı; bir toxunuşla yeniləyin</string>
     <string name="vpn5g_update_button">Yenilə</string>
     <string name="vpn5g_update_later">Sonra</string>
-    <string name="vpn5g_update_downloading">Yüklənir… %1$d%</string>
+    <string name="vpn5g_update_downloading">Yüklənir… %1$d%%</string>
     <string name="vpn5g_update_download_failed">Yükləmə alınmadı; yenidən cəhd edin</string>
     <string name="vpn5g_connect_verifying_tunnel">VPN içindən internet yoxlanılır…</string>
     <string name="vpn5g_connect_switching_server">Server dəyişdirilir…</string>
@@ -957,6 +957,10 @@
     <string name="vpn5g_drawer_vpn_settings">VPN parametrləri</string>
     <string name="vpn5g_drawer_usage">İstifadə statistikası</string>
     <string name="vpn5g_drawer_language">Dil</string>
+    <!-- First-launch language picker (v1.1.41, item 11a). -->
+    <string name="vpn5g_language_picker_title">Dilinizi seçin</string>
+    <string name="vpn5g_language_picker_subtitle">Proqram seçdiyiniz dildə açılacaq.</string>
+    <string name="vpn5g_language_picker_default">Tövsiyə olunur</string>
     <string name="vpn5g_drawer_appearance">Görünüş</string>
     <string name="vpn5g_drawer_appearance_system">Sistem</string>
     <string name="vpn5g_drawer_appearance_dark">Tünd</string>

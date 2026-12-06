@@ -39,7 +39,15 @@ class Vpn5gConfigSourcesTest {
         assertTrue(sources.contains(Vpn5gConstants.GITHUB_SOURCE_17))
         assertTrue(sources.contains(Vpn5gConstants.GITHUB_SOURCE_18))
         assertTrue(sources.contains(Vpn5gConstants.GITHUB_SOURCE_19))
-        assertEquals(21, sources.size)
+        // v1.1.41: top tier of the worldwide config hunt (sources 20–26).
+        assertTrue(sources.contains(Vpn5gConstants.GITHUB_SOURCE_20))
+        assertTrue(sources.contains(Vpn5gConstants.GITHUB_SOURCE_21))
+        assertTrue(sources.contains(Vpn5gConstants.GITHUB_SOURCE_22))
+        assertTrue(sources.contains(Vpn5gConstants.GITHUB_SOURCE_23))
+        assertTrue(sources.contains(Vpn5gConstants.GITHUB_SOURCE_24))
+        assertTrue(sources.contains(Vpn5gConstants.GITHUB_SOURCE_25))
+        assertTrue(sources.contains(Vpn5gConstants.GITHUB_SOURCE_26))
+        assertEquals(28, sources.size)
         // Every default source is HTTPS — never plain HTTP.
         assertTrue(sources.all { it.startsWith("https://") })
     }
@@ -67,6 +75,14 @@ class Vpn5gConfigSourcesTest {
             Vpn5gConstants.GITHUB_SOURCE_17,
             Vpn5gConstants.GITHUB_SOURCE_18,
             Vpn5gConstants.GITHUB_SOURCE_19,
+            // v1.1.41: the worldwide-hunt top tier is capped too.
+            Vpn5gConstants.GITHUB_SOURCE_20,
+            Vpn5gConstants.GITHUB_SOURCE_21,
+            Vpn5gConstants.GITHUB_SOURCE_22,
+            Vpn5gConstants.GITHUB_SOURCE_23,
+            Vpn5gConstants.GITHUB_SOURCE_24,
+            Vpn5gConstants.GITHUB_SOURCE_25,
+            Vpn5gConstants.GITHUB_SOURCE_26,
         ).forEach { url ->
             assertTrue(Vpn5gConstants.isCappedSource(url), url)
         }

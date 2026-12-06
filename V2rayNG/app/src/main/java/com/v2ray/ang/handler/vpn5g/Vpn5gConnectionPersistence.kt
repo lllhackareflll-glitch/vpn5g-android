@@ -101,4 +101,19 @@ object Vpn5gConnectionPersistence {
     fun setPersistentConnection(value: Boolean) {
         MmkvManager.encodeSettings(KEY_PERSISTENT_CONNECTION, value)
     }
+
+    /**
+     * Whether a SYSTEM service start (a null restart intent, or the
+     * `VpnService.SERVICE_INTERFACE` action) may start the core
+     * (v1.1.41, item 7). Only a live persistent session may be
+     * resurrected by the system: a manual disconnect clears the flag,
+     * so a START_STICKY restart after a process kill — or a stale
+     * recents-swipe alarm — never brings back a session the user
+     * ended by hand. A fresh user connect is unaffected: it arrives
+     * as an explicit app-initiated intent, and `beginConnect` sets
+     * the flag synchronously before starting the service. Pure,
+     * JVM-tested.
+     */
+    fun shouldAllowSystemStart(isPersistentConnection: Boolean): Boolean =
+        isPersistentConnection
 }

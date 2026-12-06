@@ -116,6 +116,32 @@ object Vpn5gConstants {
     const val GITHUB_SOURCE_19 =
         "https://raw.githubusercontent.com/roosterkid/openproxylist/main/V2RAY_RAW.txt"
 
+    /**
+     * GitHub sources 20–26 (v1.1.41): top tier of the worldwide
+     * config hunt — verified live 2026-12-06 (14 verified, 13
+     * published to the remote app_config `config_sources`, which the
+     * app merges on every refresh, so no release is needed for
+     * those; these seven are baked in so a fresh install has them
+     * even before the first remote config arrives). All are capped
+     * sources (spread-sampled ping), fetched in parallel with the
+     * same bounded timeouts. NOT baked in: miladtahanian
+     * ShadowSocks.txt (4.07 MB) — remote-only.
+     */
+    const val GITHUB_SOURCE_20 =
+        "https://raw.githubusercontent.com/Au1rxx/free-vpn-subscriptions/main/output/v2ray-base64.txt"
+    const val GITHUB_SOURCE_21 =
+        "https://raw.githubusercontent.com/miladtahanian/V2RayScrapeByCountry/main/output_configs/Vless.txt"
+    const val GITHUB_SOURCE_22 =
+        "https://raw.githubusercontent.com/miladtahanian/V2RayScrapeByCountry/main/output_configs/Trojan.txt"
+    const val GITHUB_SOURCE_23 =
+        "https://raw.githubusercontent.com/miladtahanian/V2RayScrapeByCountry/main/output_configs/Vmess.txt"
+    const val GITHUB_SOURCE_24 =
+        "https://raw.githubusercontent.com/MohammadBahemmat/V2ray-Collector/main/all_servers.txt"
+    const val GITHUB_SOURCE_25 =
+        "https://raw.githubusercontent.com/MohammadBahemmat/V2ray-Collector/main/servers/vless_servers.txt"
+    const val GITHUB_SOURCE_26 =
+        "https://raw.githubusercontent.com/morpheusadam/v2ray-config/main/subs/bundles/reality.txt"
+
     /** Default config sources, in order. Extra sources may come from app_config.json. */
     val DEFAULT_CONFIG_SOURCES = listOf(
         LIVE_JSON,
@@ -139,6 +165,13 @@ object Vpn5gConstants {
         GITHUB_SOURCE_17,
         GITHUB_SOURCE_18,
         GITHUB_SOURCE_19,
+        GITHUB_SOURCE_20,
+        GITHUB_SOURCE_21,
+        GITHUB_SOURCE_22,
+        GITHUB_SOURCE_23,
+        GITHUB_SOURCE_24,
+        GITHUB_SOURCE_25,
+        GITHUB_SOURCE_26,
     )
 
     /**
@@ -166,6 +199,13 @@ object Vpn5gConstants {
         GITHUB_SOURCE_17,
         GITHUB_SOURCE_18,
         GITHUB_SOURCE_19,
+        GITHUB_SOURCE_20,
+        GITHUB_SOURCE_21,
+        GITHUB_SOURCE_22,
+        GITHUB_SOURCE_23,
+        GITHUB_SOURCE_24,
+        GITHUB_SOURCE_25,
+        GITHUB_SOURCE_26,
     )
 
     /** True when [url] is a large file whose lines are sampled, not fully ping-tested. Pure. */
@@ -424,8 +464,8 @@ object Vpn5gConstants {
     const val WATCHDOG_MAX_CONSECUTIVE_FAILURES = 2
     /** Leaky-bucket score at which the watchdog drops the tunnel (v1.1.29). */
     const val WATCHDOG_DROP_SCORE = 2.0
-    /** Delay before the confirm probe after a first failed watchdog probe (v1.1.29; 0 since v1.1.34 — immediate confirm). */
-    const val WATCHDOG_CONFIRM_DELAY_MS = 0L
+    /** Delay before the confirm probe after a first failed watchdog probe (v1.1.29; 0 since v1.1.34 — immediate confirm; 2 s since v1.1.41: a 0 ms confirm ran the confirm probe back-to-back with the first, so one transient 2–4 s hiccup produced two instant failures and dropped a healthy tunnel ~4 s after connect — the false drop of item 6. The confirm now waits 2 s, so a transient blip cannot fail twice in a row). */
+    const val WATCHDOG_CONFIRM_DELAY_MS = 2_000L
 
     /**
      * Drop failover rounds (v1.1.11; never-give-up v1.1.29): the
@@ -465,8 +505,12 @@ object Vpn5gConstants {
      * rebuild. v1.1.40 (Aref's order: always keep 10 healthy
      * configs ready): queue 5 → 10, probe 8 → 12 per round so the
      * queue of 10 actually fills when some candidates are dead.
+     * v1.1.41 (item 10, smart battery): interval 30 s → 120 s and
+     * the round itself is gated by [Vpn5gSweepBounds] — a full,
+     * freshly-probed queue is never re-measured, so the standby
+     * work costs nothing while the tunnel is healthy.
      */
-    const val STANDBY_LIVENESS_INTERVAL_MS = 30_000L
+    const val STANDBY_LIVENESS_INTERVAL_MS = 120_000L
     const val STANDBY_PROBE_K = 12
     const val STANDBY_QUEUE_SIZE = 10
     /** Per-candidate standby handshake timeout (v1.1.29). */
@@ -596,6 +640,19 @@ object Vpn5gConstants {
      */
     const val KEY_DAEMON_CORE_ALIVE_MS = "vpn5g_daemon_core_alive_ms"
     const val DAEMON_CORE_ALIVE_FRESH_MS = 30_000L
+
+    /**
+     * Last time real traffic flowed through the tunnel (v1.1.41,
+     * items 4 + 6): written by the daemon speed job whenever a stats
+     * round carries proxy bytes. This is the "the tunnel REALLY
+     * works" signal — the drop decisions read it, never the
+     * connected flag or the service merely running.
+     */
+    const val KEY_DAEMON_TRAFFIC_SEEN_MS = "vpn5g_daemon_traffic_seen_ms"
+    const val TRAFFIC_FRESH_MS = 30_000L
+
+    /** How long the home waits for a daemon reply on resume before resolving state from MMKV (v1.1.41, item 3). */
+    const val DAEMON_RESYNC_TIMEOUT_MS = 2_000L
 
     /** Unique WorkManager name for the 30-minute disconnect work. */
     const val DISCONNECT_WORK_NAME = "vpn5g_30min_disconnect"

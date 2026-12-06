@@ -298,4 +298,58 @@ class Vpn5gDaemonPickTest {
             )?.guid,
         )
     }
+
+    @Test
+    fun test_resolve_state_reply_wins() {
+        assertEquals(
+            Vpn5gDaemonHeartbeat.DaemonState.RUNNING,
+            Vpn5gDaemonHeartbeat.resolveState(
+                replyReceived = true, replyRunning = true,
+                coreAliveFresh = false, heartbeatFresh = false,
+            ),
+        )
+        assertEquals(
+            Vpn5gDaemonHeartbeat.DaemonState.NOT_RUNNING,
+            Vpn5gDaemonHeartbeat.resolveState(
+                replyReceived = true, replyRunning = false,
+                coreAliveFresh = true, heartbeatFresh = true,
+            ),
+        )
+    }
+
+    @Test
+    fun test_resolve_state_no_reply_uses_stamps() {
+        // A fresh core-alive stamp (core answering, every mode) or
+        // a fresh watchdog heartbeat (AUTO mode) means the daemon is
+        // alive and the reply was lost; both stale means it is down.
+        assertEquals(
+            Vpn5gDaemonHeartbeat.DaemonState.RUNNING,
+            Vpn5gDaemonHeartbeat.resolveState(
+                replyReceived = false, replyRunning = false,
+                coreAliveFresh = true, heartbeatFresh = false,
+            ),
+        )
+        assertEquals(
+            Vpn5gDaemonHeartbeat.DaemonState.RUNNING,
+            Vpn5gDaemonHeartbeat.resolveState(
+                replyReceived = false, replyRunning = false,
+                coreAliveFresh = false, heartbeatFresh = true,
+            ),
+        )
+        assertEquals(
+            Vpn5gDaemonHeartbeat.DaemonState.NOT_RUNNING,
+            Vpn5gDaemonHeartbeat.resolveState(
+                replyReceived = false, replyRunning = false,
+                coreAliveFresh = false, heartbeatFresh = false,
+            ),
+        )
+    }
+
+    @Test
+    fun test_traffic_freshness_window() {
+        assertTrue(Vpn5gDaemonHeartbeat.isTrafficFresh(1_000L, 1_000L + 29_999L))
+        assertFalse(Vpn5gDaemonHeartbeat.isTrafficFresh(1_000L, 1_000L + 30_001L))
+        assertFalse(Vpn5gDaemonHeartbeat.isTrafficFresh(0L, 1_000L))
+        assertFalse(Vpn5gDaemonHeartbeat.isTrafficFresh(1_000L, 999L))
+    }
 }

@@ -6,8 +6,10 @@ import com.v2ray.ang.handler.vpn5g.Vpn5gConstants.DAEMON_FAILOVER_FRESH_MS
 import com.v2ray.ang.handler.vpn5g.Vpn5gConstants.DAEMON_HEARTBEAT_FRESH_MS
 import com.v2ray.ang.handler.vpn5g.Vpn5gConstants.KEY_DAEMON_CORE_ALIVE_MS
 import com.v2ray.ang.handler.vpn5g.Vpn5gConstants.KEY_DAEMON_FAILOVER_AT_MS
+import com.v2ray.ang.handler.vpn5g.Vpn5gConstants.KEY_DAEMON_TRAFFIC_SEEN_MS
 import com.v2ray.ang.handler.vpn5g.Vpn5gConstants.KEY_DAEMON_WATCHDOG_HEARTBEAT_MS
 import com.v2ray.ang.handler.vpn5g.Vpn5gConstants.KEY_PENDING_FAILOVER_GUID
+import com.v2ray.ang.handler.vpn5g.Vpn5gConstants.TRAFFIC_FRESH_MS
 
 /**
  * Daemon-side failover candidate pick (v1.1.29).
@@ -183,4 +185,55 @@ object Vpn5gDaemonHeartbeat {
         MmkvManager.decodeSettingsString(KEY_PENDING_FAILOVER_GUID).orEmpty()
 
     fun clearPendingFailoverGuid() = writePendingFailoverGuid("")
+
+    /**
+     * Real-traffic stamp (v1.1.41, items 4 + 6): written by the daemon
+     * speed job whenever a stats round carries proxy bytes. This is
+     * the "the tunnel REALLY works" signal — a tunnel moving bytes is
+     * alive whatever any probe says, and a tunnel moving nothing for
+     * a whole window while the core runs is dead whatever the
+     * connected flag says.
+     */
+    fun writeTrafficSeen(nowMs: Long = System.currentTimeMillis()) {
+        MmkvManager.encodeSettings(KEY_DAEMON_TRAFFIC_SEEN_MS, nowMs)
+    }
+
+    fun trafficSeenMs(): Long =
+        MmkvManager.decodeSettingsLong(KEY_DAEMON_TRAFFIC_SEEN_MS, 0L)
+
+    /** True when [lastMs] is within [TRAFFIC_FRESH_MS] of [nowMs]. Pure. */
+    fun isTrafficFresh(lastMs: Long, nowMs: Long): Boolean =
+        lastMs > 0L && nowMs - lastMs in 0..TRAFFIC_FRESH_MS
+
+    fun isTrafficFresh(nowMs: Long = System.currentTimeMillis()): Boolean =
+        isTrafficFresh(trafficSeenMs(), nowMs)
+
+    /** Daemon state as resolved on resume (v1.1.41, item 3). Pure. */
+    enum class DaemonState { RUNNING, NOT_RUNNING }
+
+    /**
+     * Resolves the daemon's real state when the home returns to the
+     * foreground. A reply from the daemon wins. With no reply, the
+     * cross-process MMKV stamps decide: a fresh core-alive stamp
+     * (core answering, every mode) or a fresh watchdog heartbeat
+     * (AUTO mode) means the daemon is alive and the reply was lost;
+     * both stale means the daemon is not running its loops — the
+     * stamps are written every 1–2 s while alive, so >30 s stale is
+     * dead, not slow. Pure, JVM-tested.
+     */
+    fun resolveState(
+        replyReceived: Boolean,
+        replyRunning: Boolean,
+        coreAliveFresh: Boolean,
+        heartbeatFresh: Boolean,
+    ): DaemonState {
+        if (replyReceived) {
+            return if (replyRunning) DaemonState.RUNNING else DaemonState.NOT_RUNNING
+        }
+        return if (coreAliveFresh || heartbeatFresh) {
+            DaemonState.RUNNING
+        } else {
+            DaemonState.NOT_RUNNING
+        }
+    }
 }
