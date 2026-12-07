@@ -235,7 +235,7 @@ enum class Vpn5gDestination {
  * only sanction-bypassing countries (Google Flow, Gemini…), in
  * failover-priority order.
  */
-enum class Vpn5gServerTab { FREE, ALL, SPECIAL, SANCTIONED }
+enum class Vpn5gServerTab { FREE, SPECIAL, SANCTIONED }
 
 /** Post-connect tunnel state. The UI must never show a false "connected". */
 enum class Vpn5gTunnelState { IDLE, VERIFYING, VERIFIED, FAILED, UNKNOWN, SWITCHING }
@@ -3952,6 +3952,9 @@ class Vpn5gHomeViewModel(application: Application) : AndroidViewModel(applicatio
      * Whether the forced interstitial applies to the NEXT user connect
      * (v1.1.15, master rule): connect #1 never shows an ad; connects
      * #2 and later do, free tier only unless the config says otherwise.
+     * v1.1.43 (item 1b): a free user's 30-minute session just ended,
+     * so the next connect owes one fullscreen ad first, whatever the
+     * connect number is ([Vpn5gTimer.isTimerAdDue]).
      */
     fun shouldShowInterstitialAd(): Boolean {
         val state = _uiState.value
@@ -3963,6 +3966,8 @@ class Vpn5gHomeViewModel(application: Application) : AndroidViewModel(applicatio
             // v1.1.30: premium users get at most one ad per day —
             // the ledger decides whether today's slot is used.
             impressions = adImpressions,
+            // v1.1.43 (item 1b): timer-expiry ad due (free only).
+            timerAdDue = Vpn5gTimer.isTimerAdDue(),
         )
     }
 
@@ -3971,11 +3976,42 @@ class Vpn5gHomeViewModel(application: Application) : AndroidViewModel(applicatio
      * returns false when no ad applies, so the connect proceeds with
      * no ad. The Activity holds the pending connect action and runs it
      * only after [completeInterstitialAd].
+     * v1.1.43 (item 1, refinement 2): when the ad is the reconnect
+     * ad after the free 30-minute session, the normal background
+     * server-list refresh starts at the same time — the live fetch
+     * runs concurrently with the 5–15 s countdown, never blocks the
+     * ad UI, never shows a spinner or error over it (the ad replaces
+     * the whole content), and never delays the countdown. The
+     * reconnect then picks from the refreshed list if the refresh
+     * finished — [beginConnect] resolves the server from the
+     * current state at connect time — or from the existing list
+     * if it has not finished or failed. A refresh already in
+     * flight is never duplicated ([Vpn5gAds.shouldRefreshBehindReconnectAd]).
      */
     fun prepareInterstitialAd(): Boolean {
         if (!shouldShowInterstitialAd()) return false
-        val ad = pickInterstitialAd() ?: return false
+        val ad = pickInterstitialAd() ?: run {
+            // v1.1.43 (item 1b): an ad was due (e.g. timer expiry)
+            // but the config has nothing to show — clear the due
+            // flag so it does not linger, and connect at once.
+            Vpn5gTimer.clearTimerAdDue()
+            return false
+        }
         _uiState.update { it.copy(interstitialAd = ad) }
+        // v1.1.43 (item 1, refinement 2): refresh behind the
+        // reconnect ad. The fast path (manual-refresh timing,
+        // same Vpn5gSync.refresh, same sources/dedup/caps/cache
+        // write) lands inside the 5–15 s ad window when the
+        // network allows; refreshInternal's own isRefreshing
+        // guard is the duplicate guard — the pure decision above
+        // only keeps the rule JVM-testable.
+        if (Vpn5gAds.shouldRefreshBehindReconnectAd(
+                timerAdDue = Vpn5gTimer.isTimerAdDue(),
+                isRefreshing = _uiState.value.isRefreshing,
+            )
+        ) {
+            refreshInternal(onProgress = null, finishStartup = false, fast = true)
+        }
         return true
     }
 
@@ -3989,7 +4025,16 @@ class Vpn5gHomeViewModel(application: Application) : AndroidViewModel(applicatio
         val redeemed = Vpn5gPromoCodes.redeemedLocally()
             .map { it.code }
             .toSet()
-        return Vpn5gAds.pickInterstitial(ads, adImpressions.entries, hour, redeemedCodes = redeemed)
+        return Vpn5gAds.pickInterstitial(
+            ads,
+            adImpressions.entries,
+            hour,
+            redeemedCodes = redeemed,
+            // v1.1.43 (item 1, refinement 1): a timer-expiry
+            // reconnect ad runs 5..15 s; the connect-count ad
+            // keeps its 1..20 s range.
+            timerAdDue = Vpn5gTimer.isTimerAdDue(),
+        )
     }
 
     /**
@@ -3998,12 +4043,16 @@ class Vpn5gHomeViewModel(application: Application) : AndroidViewModel(applicatio
      * best-effort. If the ad server is off, the local countdown
      * completion still stands — the VPN starts anyway, never hangs,
      * never crashes. The Activity runs the pending connect after this.
+     * v1.1.43 (item 1b): a fully viewed ad also settles the
+     * timer-expiry due flag — the user paid the ad, so the next
+     * connect after the NEXT 30-minute session is a fresh start.
      */
     fun completeInterstitialAd() {
         val ad = _uiState.value.interstitialAd ?: return
         val today = java.time.LocalDate.now().toString()
         adImpressions = Vpn5gAds.recordImpression(adImpressions, ad.id, today)
         saveAdImpressions()
+        Vpn5gTimer.clearTimerAdDue()
         _uiState.update { it.copy(interstitialAd = null) }
         val email = _uiState.value.signedInEmail
         viewModelScope.launch(Dispatchers.IO) {
@@ -4014,7 +4063,9 @@ class Vpn5gHomeViewModel(application: Application) : AndroidViewModel(applicatio
     /**
      * The ad was closed early (v1.1.15): the view is INCOMPLETE and
      * the connection must NOT start. The Activity drops the pending
-     * connect action.
+     * connect action. v1.1.43 (item 1b): the timer-expiry due flag
+     * is deliberately NOT cleared here — the ad was not fully
+     * viewed, so the next connect attempt shows it again.
      */
     fun cancelInterstitialAd() {
         _uiState.update { it.copy(interstitialAd = null) }
@@ -5461,14 +5512,6 @@ class Vpn5gMainActivity : HelperBaseComponentActivity() {
                     onOpenServerSelect = {
                         closeDrawerAndNavigate(Vpn5gDestination.SERVER_SELECT)
                     },
-                    // v1.1.36 (item 4): Instagram Safe Mode lives in
-                    // the drawer too now — same ViewModel state as Profile.
-                    onSetInstagramSafeMode = { enabled ->
-                        viewModel.setInstagramSafeMode(enabled)
-                    },
-                    onSelectInstagramSafeCountry = { code ->
-                        viewModel.setInstagramSafeCountry(code)
-                    },
                     // v1.1.36 (item 8c): Always-on VPN — the system
                     // settings screen, where the per-app gear holds
                     // the Always-on toggle. Never crashes when the
@@ -5641,10 +5684,6 @@ class Vpn5gMainActivity : HelperBaseComponentActivity() {
                             onSelectAutoMode = { viewModel.selectAutoMode() },
                             onLockedCountryTap = { lockedCountry = it },
                             onOpenPremium = { destination = Vpn5gDestination.PREMIUM },
-                            onOpenGiftCode = {
-                                giftCodeRequest++
-                                destination = Vpn5gDestination.PREMIUM
-                            },
                         )
                         // v1.1.21: Lantern routing-mode screen.
                         Vpn5gDestination.ROUTING -> Vpn5gRoutingScreen(
@@ -5739,14 +5778,6 @@ class Vpn5gMainActivity : HelperBaseComponentActivity() {
                                         PerAppProxyActivity::class.java,
                                     )
                                 )
-                            },
-                            // v1.1.34: Instagram Safe Mode toggle +
-                            // country pick (persisted in the VM).
-                            onSetInstagramSafeMode = { enabled ->
-                                viewModel.setInstagramSafeMode(enabled)
-                            },
-                            onSelectInstagramSafeCountry = { code ->
-                                viewModel.setInstagramSafeCountry(code)
                             },
                             // v1.1.36 (item 7): a coming-soon Profile
                             // link shows the brief «به‌زودی» state —
@@ -6810,9 +6841,11 @@ fun Vpn5gHomeScreen(
                             },
                         )
                         // Instagram Safe Mode (v1.1.37, Aref's order):
-                        // the same toggle as the drawer, here on the home
-                        // card directly under split-tunneling — same state,
-                        // same callbacks, same country picker when enabled.
+                        // the ONLY copy of the toggle now (v1.1.43,
+                        // item 5: the drawer and Profile copies are
+                        // removed) — here on the home card directly
+                        // under split-tunneling, same state, same
+                        // callbacks, same country picker when enabled.
                         Vpn5gDrawerToggleRow(
                             title = stringResource(R.string.vpn5g_ig_safe_title),
                             subtitle = stringResource(R.string.vpn5g_ig_safe_body),
@@ -6829,8 +6862,9 @@ fun Vpn5gHomeScreen(
                             )
                             Spacer(Modifier.height(8.dp))
                             // Only countries with live servers (and a real
-                            // ISO code) can be pinned — same list as
-                            // Profile and the drawer.
+                            // ISO code) can be pinned — v1.1.43: the
+                            // drawer and Profile copies are gone, so
+                            // this is the only picker.
                             val igCountries = remember(state.countries) {
                                 Vpn5gCountryGroups.groupByCountry(state.countries)
                                     .filter { it.code.isNotBlank() }

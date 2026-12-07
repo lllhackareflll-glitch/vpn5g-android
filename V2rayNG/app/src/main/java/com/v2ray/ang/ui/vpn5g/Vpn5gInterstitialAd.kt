@@ -39,9 +39,13 @@ import kotlinx.coroutines.delay
  *
  * Rules (Aref's master spec):
  *  - the VPN starts ONLY after the ad is FULLY viewed: the countdown
- *    (admin-set, 1–20 s) must complete. There is NO skip button
- *    before it ends, and after it ends the connect starts
- *    AUTOMATICALLY ([onComplete] fires once).
+ *    must complete. The close button appears ONLY after the
+ *    countdown ends (v1.1.43, item 1, refinement 1) — there is NO
+ *    skip before the time is up — and after it ends the connect
+ *    starts AUTOMATICALLY ([onComplete] fires once). The duration
+ *    is the ad's own configured duration: 1–20 s for the
+ *    connect-count ad, 5–15 s for the reconnect ad after the free
+ *    30-minute session.
  *  - closing the ad early (system Back, handled by the Activity) is
  *    an INCOMPLETE view: [onIncomplete] fires and the connection
  *    must NOT start.
@@ -184,16 +188,22 @@ fun Vpn5gInterstitialAdScreen(
                 }
             }
             Spacer(Modifier.weight(1f))
-            // Early close is an incomplete view: the connection must
-            // NOT start. There is deliberately no skip button here.
-            TextButton(
-                onClick = onIncomplete,
-            ) {
-                Text(
-                    text = stringResource(R.string.vpn5g_close),
-                    color = Vpn5gOnDarkMuted,
-                    fontSize = 14.sp,
-                )
+            // v1.1.43 (item 1, refinement 1, Aref's order): the
+            // close button appears ONLY after the countdown ends —
+            // there is no way to skip the ad by tapping X before
+            // the time is up. Closing after the countdown is still
+            // an incomplete view (the connection must NOT start);
+            // the normal path is the automatic start on complete.
+            if (completed) {
+                TextButton(
+                    onClick = onIncomplete,
+                ) {
+                    Text(
+                        text = stringResource(R.string.vpn5g_close),
+                        color = Vpn5gOnDarkMuted,
+                        fontSize = 14.sp,
+                    )
+                }
             }
         }
     }

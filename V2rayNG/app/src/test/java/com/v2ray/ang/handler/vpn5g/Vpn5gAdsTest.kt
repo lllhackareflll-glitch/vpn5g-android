@@ -73,6 +73,109 @@ class Vpn5gAdsTest {
         assertEquals(1, Vpn5gAds.clampDuration(-5))
     }
 
+    // -- Reconnect ad duration (v1.1.43, item 1, refinement 1) -----------
+    // The reconnect ad after the free 30-minute session runs 5..15 s:
+    // the ad's own configured duration, clamped into that window.
+    // The connect-count ad keeps the 1..20 s range.
+
+    @Test
+    fun test_clamp_reconnect_duration_5_to_15() {
+        assertEquals(5, Vpn5gAds.clampDuration(1, 5, 15))
+        assertEquals(5, Vpn5gAds.clampDuration(4, 5, 15))
+        assertEquals(5, Vpn5gAds.clampDuration(5, 5, 15))
+        assertEquals(10, Vpn5gAds.clampDuration(10, 5, 15))
+        assertEquals(15, Vpn5gAds.clampDuration(15, 5, 15))
+        assertEquals(15, Vpn5gAds.clampDuration(16, 5, 15))
+        assertEquals(15, Vpn5gAds.clampDuration(60, 5, 15))
+        assertEquals(10, Vpn5gAds.clampDuration(null, 5, 15))
+        // The default range is untouched by the new bounds.
+        assertEquals(1, Vpn5gAds.clampDuration(1))
+        assertEquals(20, Vpn5gAds.clampDuration(60))
+    }
+
+    @Test
+    fun test_reconnect_ad_duration_clamped_5_to_15() {
+        // Config says 3 s -> the reconnect ad runs 5 s.
+        val short = Vpn5gAds.pickInterstitial(
+            ads(interstitial(duration = 3)), emptyMap(), 10, timerAdDue = true
+        )
+        assertEquals(5, short?.durationSeconds)
+        // Config says 30 s -> the reconnect ad runs 15 s.
+        val long = Vpn5gAds.pickInterstitial(
+            ads(interstitial(duration = 30)), emptyMap(), 10, timerAdDue = true
+        )
+        assertEquals(15, long?.durationSeconds)
+        // Config says 10 s -> the reconnect ad runs 10 s.
+        val mid = Vpn5gAds.pickInterstitial(
+            ads(interstitial(duration = 10)), emptyMap(), 10, timerAdDue = true
+        )
+        assertEquals(10, mid?.durationSeconds)
+        // Same config, connect-count flow: the 1..20 s range.
+        val counted = Vpn5gAds.pickInterstitial(
+            ads(interstitial(duration = 30)), emptyMap(), 10
+        )
+        assertEquals(20, counted?.durationSeconds)
+        val countedShort = Vpn5gAds.pickInterstitial(
+            ads(interstitial(duration = 3)), emptyMap(), 10
+        )
+        assertEquals(3, countedShort?.durationSeconds)
+    }
+
+    // -- Timer-expiry ad due (v1.1.43, item 1b) ---------------------------
+    // A free user's 30-minute session just ended: the next connect
+    // owes ONE fullscreen ad first, whatever the connect number is.
+
+    @Test
+    fun test_timer_ad_due_forces_ad_for_free_users() {
+        // Connect #1 never shows a connect-count ad — but a due
+        // timer ad shows anyway.
+        assertTrue(
+            Vpn5gAds.shouldShowInterstitial(ads(), 0, false, false, timerAdDue = true)
+        )
+        assertTrue(
+            Vpn5gAds.shouldShowInterstitial(ads(), 5, false, false, timerAdDue = true)
+        )
+    }
+
+    @Test
+    fun test_timer_ad_due_never_applies_to_subscribers_or_gift() {
+        // No timer on those tiers — the due flag changes nothing.
+        assertFalse(
+            Vpn5gAds.shouldShowInterstitial(ads(), 0, true, false, timerAdDue = true)
+        )
+        assertFalse(
+            Vpn5gAds.shouldShowInterstitial(ads(), 0, false, true, timerAdDue = true)
+        )
+        assertFalse(
+            Vpn5gAds.shouldShowInterstitial(ads(), 5, true, false, timerAdDue = true)
+        )
+    }
+
+    @Test
+    fun test_timer_ad_due_needs_enabled_interstitial() {
+        assertFalse(
+            Vpn5gAds.shouldShowInterstitial(null, 0, false, false, timerAdDue = true)
+        )
+        assertFalse(
+            Vpn5gAds.shouldShowInterstitial(
+                ads(interstitial(enabled = false)), 0, false, false, timerAdDue = true
+            )
+        )
+    }
+
+    // -- Background refresh behind the reconnect ad (v1.1.43, item 1,
+    // refinement 2) ------------------------------------------------------
+    // The refresh starts only for the timer-expiry reconnect ad,
+    // and only when no refresh is already running.
+
+    @Test
+    fun test_refresh_behind_reconnect_ad_decision() {
+        assertTrue(Vpn5gAds.shouldRefreshBehindReconnectAd(true, false))
+        assertFalse(Vpn5gAds.shouldRefreshBehindReconnectAd(true, true))
+        assertFalse(Vpn5gAds.shouldRefreshBehindReconnectAd(false, false))
+        assertFalse(Vpn5gAds.shouldRefreshBehindReconnectAd(false, true))
+    }
+
     @Test
     fun test_first_connect_never_shows_ad() {
         // Connect #1 (0 sessions started) never shows the forced ad.

@@ -16,6 +16,7 @@ import com.v2ray.ang.core.LauncherManager
 import com.v2ray.ang.handler.MmkvManager
 import com.v2ray.ang.handler.vpn5g.Vpn5gConstants.DISCONNECT_WORK_NAME
 import com.v2ray.ang.handler.vpn5g.Vpn5gConstants.KEY_CONNECTED_AT
+import com.v2ray.ang.handler.vpn5g.Vpn5gConstants.KEY_TIMER_AD_DUE
 import com.v2ray.ang.handler.vpn5g.Vpn5gConstants.SESSION_LIMIT_MINUTES
 import com.v2ray.ang.util.LogUtil
 import java.util.concurrent.TimeUnit
@@ -53,6 +54,27 @@ object Vpn5gTimer {
     /** Connect-start timestamp in ms, or 0 when not connected by VPN 5G. */
     fun connectedAt(): Long = MmkvManager.decodeSettingsLong(KEY_CONNECTED_AT, 0L)
 
+    /**
+     * Whether a fullscreen interstitial ad is due on the NEXT user
+     * connect because a free 30-minute session just ended (v1.1.43,
+     * item 1b, Aref's order: every half hour the free connection
+     * restarts with 1 fullscreen ad). Set by the disconnect worker
+     * only; cleared when the ad is fully viewed (or when no ad
+     * content exists to show). An early-closed ad leaves it set.
+     */
+    fun isTimerAdDue(): Boolean =
+        MmkvManager.decodeSettingsBool(KEY_TIMER_AD_DUE, false)
+
+    /** Marks one fullscreen ad as due on the next user connect. */
+    fun setTimerAdDue() {
+        MmkvManager.encodeSettings(KEY_TIMER_AD_DUE, true)
+    }
+
+    /** Clears the timer-ad due flag (ad fully viewed / nothing to show). */
+    fun clearTimerAdDue() {
+        MmkvManager.encodeSettings(KEY_TIMER_AD_DUE, false)
+    }
+
     /** Milliseconds remaining in the 30-minute session, or null when unknown. */
     fun remainingMillis(now: Long = System.currentTimeMillis()): Long? {
         val started = connectedAt()
@@ -70,6 +92,12 @@ object Vpn5gTimer {
             return try {
                 LauncherManager.stopService(applicationContext)
                 MmkvManager.encodeSettings(KEY_CONNECTED_AT, 0L)
+                // v1.1.43 (item 1b): the free 30-minute session just
+                // ended — the next user connect owes one fullscreen
+                // interstitial ad before the VPN may start again.
+                // (The timer is only ever scheduled for free users,
+                // so this flag is free-only by construction.)
+                setTimerAdDue()
                 postTimerEndedNotification(applicationContext)
                 Result.success()
             } catch (e: Exception) {

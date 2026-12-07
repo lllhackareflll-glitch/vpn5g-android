@@ -1,7 +1,6 @@
 package com.v2ray.ang.ui.vpn5g
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -70,7 +69,6 @@ fun Vpn5gServerSelectScreen(
     onSelectAutoMode: () -> Unit,
     onLockedCountryTap: (String) -> Unit,
     onOpenPremium: () -> Unit,
-    onOpenGiftCode: () -> Unit,
 ) {
     var entered by remember { mutableStateOf(false) }
     var serverTab by rememberSaveable { mutableStateOf(Vpn5gServerTab.FREE) }
@@ -141,22 +139,31 @@ fun Vpn5gServerSelectScreen(
                 { section: Vpn5gCountryUi -> section.label },
             )
         )
-    // Free servers always have a real through-the-proxy ping (v1.1.7
-    // top-20 selection), so the fastest free server is the best one;
-    // never fall back to a TCP-only, no-ping or locked server.
+    // Best free server for the auto row + recommended (v1.1.7 top-20
+    // selection): real through-the-proxy ping first. v1.1.43 (item
+    // 1a): the free list now tops up with TCP-pinged servers, so
+    // when no real-verified free server exists yet the row falls
+    // back to a seed server, then to the fastest TCP-pinged free
+    // server — the same order the auto picker already uses
+    // (Vpn5gAutoConnect.rankCandidates) — instead of hiding the
+    // auto row exactly when the top-up matters most. A proven-dead
+    // server (ping -1) is never picked.
     // v1.1.14: servers that verified on the CURRENT operator sort
     // first — the operator's own history beats raw ping; with no
     // history for the operator this is exactly the ping order.
     val bestServer = run {
         val pool = freeSections.flatMap { it.servers }
-            .filter { it.hasRealPing && it.pingMillis > 0 }
-        val preferred = pool.filter { it.operatorVerified }.ifEmpty { pool }
+        val real = pool.filter { it.hasRealPing && it.pingMillis > 0 }
+        val seed = pool.filter { it.isSeed && it.pingMillis >= 0 }
+        val tcp = pool.filter { it.pingMillis > 0 }
+        val candidates = when {
+            real.isNotEmpty() -> real
+            seed.isNotEmpty() -> seed
+            else -> tcp
+        }
+        val preferred = candidates.filter { it.operatorVerified }.ifEmpty { candidates }
         preferred.minByOrNull { it.pingMillis }
     }
-    // ALL-tab filter pills (v1.1.14): null = show both, subscription
-    // first; SUB = subscription only; FREE = free only.
-    var allFilter by rememberSaveable { mutableStateOf<String?>(null) }
-
     PullToRefreshBox(
         isRefreshing = state.isRefreshing,
         onRefresh = onRefresh,
@@ -229,9 +236,7 @@ fun Vpn5gServerSelectScreen(
             // persisted and validated exactly like the auto pick; a bad
             // pick is refused with the precise reason, never silently
             // replaced. The list below (tabs + sections) is untouched.
-            if (freeSections.isNotEmpty() && serverTab != Vpn5gServerTab.SPECIAL &&
-                serverTab != Vpn5gServerTab.SANCTIONED
-            ) {
+            if (freeSections.isNotEmpty() && serverTab == Vpn5gServerTab.FREE) {
                 item(key = "free_servers_row") {
                     val manualServer = state.manualGuid?.let { guid ->
                         freeSections.flatMap { it.servers }
@@ -349,13 +354,16 @@ fun Vpn5gServerSelectScreen(
                             pickedSection?.servers?.forEach { server ->
                                 val selected = server.guid == state.manualGuid
                                 val hasPing = server.hasRealPing && server.pingMillis > 0
-                                // v1.1.36: a paying user may pick an
-                                // unmeasured server (ping 0) — the
-                                // tunnel verification judges it. A
+                                // v1.1.43 (item 1a): every free server
+                                // with a non-negative ping is pickable
+                                // — the free list now tops up with
+                                // TCP-pinged servers, and the manual
+                                // validation (Vpn5gManualServer.resolve)
+                                // already accepts them; the tunnel
+                                // verification judges the pick. A
                                 // proven-dead server (ping -1) stays
                                 // untappable for everyone.
-                                val tappable = hasPing ||
-                                    (hasActiveSubscription(state) && server.pingMillis >= 0)
+                                val tappable = server.pingMillis >= 0
                                 Row(
                                     verticalAlignment = Alignment.CenterVertically,
                                     modifier = Modifier
@@ -447,8 +455,7 @@ fun Vpn5gServerSelectScreen(
             // panel explaining auto mode and, while a manual pick is
             // active, offers the return to auto. On this screen it is
             // the smart-location card: the fastest server, flag + ms.
-            if (bestServer != null && serverTab != Vpn5gServerTab.SPECIAL &&
-                serverTab != Vpn5gServerTab.SANCTIONED
+            if (bestServer != null && serverTab == Vpn5gServerTab.FREE
             ) {
                 item(key = "auto_row") {
                     Vpn5gExpandableSection(
@@ -497,7 +504,12 @@ fun Vpn5gServerSelectScreen(
                 }
             }
 
-            // Server-list tabs: Free / All locations / Special (X-VPN style).
+            // Server-list tabs: Free / Special (X-VPN style) /
+            // Sanctioned apps. v1.1.43 (item 4, Aref's order): the
+            // "All locations" tab is removed — it duplicated the
+            // other tabs; free countries live on FREE (picker +
+            // sections), locked countries on SPECIAL and on the
+            // FREE locked teaser.
             item(key = "server_tabs") {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -507,7 +519,6 @@ fun Vpn5gServerSelectScreen(
                         val selected = serverTab == tab
                         val tabLabelRes = when (tab) {
                             Vpn5gServerTab.FREE -> R.string.vpn5g_tab_free
-                            Vpn5gServerTab.ALL -> R.string.vpn5g_tab_all
                             Vpn5gServerTab.SPECIAL -> R.string.vpn5g_tab_special
                             Vpn5gServerTab.SANCTIONED -> R.string.vpn5g_tab_sanctioned
                         }
@@ -599,8 +610,7 @@ fun Vpn5gServerSelectScreen(
             // v1.1.14: on the FIRST page (home) — shown on the Free tab
             // too, not only on All. Hidden on the Special tab only.
             if (bestServer != null && searchQuery.isBlank() &&
-                serverTab != Vpn5gServerTab.SPECIAL &&
-                serverTab != Vpn5gServerTab.SANCTIONED
+                serverTab == Vpn5gServerTab.FREE
             ) {
                 item(key = "recommended_header") {
                     Text(
@@ -665,21 +675,22 @@ fun Vpn5gServerSelectScreen(
                 }
             }
 
-            // Search by country or server name. Hidden on the Free tab:
-            // the teaser sections there are browsed by country only
-            // (v1.1.39); search stays on the other tabs.
-            if (serverTab != Vpn5gServerTab.FREE) {
-                item(key = "server_search") {
-                    OutlinedTextField(
-                        value = searchQuery,
-                        onValueChange = { searchQuery = it },
-                        placeholder = { Text(stringResource(R.string.vpn5g_search_hint)) },
-                        leadingIcon = { Vpn5gSearchIcon(color = Vpn5gOnDarkMuted, size = 20.dp) },
-                        singleLine = true,
-                        colors = vpn5gSearchFieldColors(),
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                }
+            // Search by country or server name. v1.1.43 (item 4):
+            // the box shows on every tab now, FREE included — the
+            // list below is already filtered through
+            // searchedCountries, so typing narrows the countries
+            // and servers on the current tab the same way it does
+            // on the other tabs.
+            item(key = "server_search") {
+                OutlinedTextField(
+                    value = searchQuery,
+                    onValueChange = { searchQuery = it },
+                    placeholder = { Text(stringResource(R.string.vpn5g_search_hint)) },
+                    leadingIcon = { Vpn5gSearchIcon(color = Vpn5gOnDarkMuted, size = 20.dp) },
+                    singleLine = true,
+                    colors = vpn5gSearchFieldColors(),
+                    modifier = Modifier.fillMaxWidth(),
+                )
             }
 
             // Free tab (v1.1.2, teaser v1.1.39): the free-service picker
@@ -689,100 +700,10 @@ fun Vpn5gServerSelectScreen(
             // waiting behind the subscription instead of an empty
             // tab. The list itself is always shown on the other tabs
             // (v1.1.5 §3: the free-servers row is now the picker, not
-            // a list toggle).
-            // v1.1.14: on the ALL tab the subscription sections come
-            // FIRST, then free — and the two floating filter pills
-            // (اشتراکی / رایگان, subscription first) narrow the list.
-            // v1.1.36: a paying user has nothing locked, so there is
-            // nothing to filter — the pills hide and the ALL tab is
-            // the whole pool (a stale "sub" filter from before the
-            // purchase can never blank the list, either).
-            if (serverTab == Vpn5gServerTab.ALL && !hasActiveSubscription(state)) {
-                item(key = "all_filter_pills") {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        listOf(
-                            "sub" to R.string.vpn5g_filter_sub,
-                            "free" to R.string.vpn5g_filter_free,
-                        ).forEach { (key, labelRes) ->
-                            val selected = allFilter == key
-                            Box(
-                                contentAlignment = Alignment.Center,
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .clip(RoundedCornerShape(20.dp))
-                                    .background(
-                                        if (selected) Vpn5gTeal.copy(alpha = 0.25f)
-                                        else Vpn5gOnDark.copy(alpha = 0.08f)
-                                    )
-                                    .border(
-                                        width = if (selected) 1.dp else 0.dp,
-                                        color = Vpn5gTeal,
-                                        shape = RoundedCornerShape(20.dp),
-                                    )
-                                    .clickable(
-                                        role = Role.Button,
-                                        onClickLabel = stringResource(labelRes),
-                                    ) {
-                                        allFilter = if (selected) null else key
-                                    }
-                                    .padding(vertical = 10.dp),
-                            ) {
-                                Text(
-                                    text = stringResource(labelRes),
-                                    color = if (selected) Vpn5gTeal else Vpn5gOnDark,
-                                    fontSize = 14.sp,
-                                    fontWeight = if (selected) {
-                                        FontWeight.Bold
-                                    } else {
-                                        FontWeight.Normal
-                                    },
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-            // Gift-code button (v1.1.15, C): GIFT codes live in Premium
-            // — this button opens Premium straight at the gift-code
-            // section. It is NOT a buy button; no purchase lives in
-            // All Locations.
-            if (serverTab == Vpn5gServerTab.ALL) {
-                item(key = "all_gift_code") {
-                    Box(
-                        contentAlignment = Alignment.Center,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(20.dp))
-                            .background(Vpn5gGold.copy(alpha = 0.15f))
-                            .border(
-                                width = 1.dp,
-                                color = Vpn5gGold,
-                                shape = RoundedCornerShape(20.dp),
-                            )
-                            .clickable(
-                                role = Role.Button,
-                                onClickLabel = stringResource(R.string.vpn5g_gift_code_button),
-                            ) { onOpenGiftCode() }
-                            .padding(vertical = 10.dp),
-                    ) {
-                        Row(
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Vpn5gGiftIcon(color = Vpn5gGold, size = 20.dp)
-                            Text(
-                                text = stringResource(R.string.vpn5g_gift_code_button),
-                                color = Vpn5gGold,
-                                fontSize = 14.sp,
-                                fontWeight = FontWeight.Bold,
-                            )
-                        }
-                    }
-                }
-            }
+            // a list toggle). v1.1.43 (item 4): the ALL tab, its
+            // filter pills and its gift-code button are removed —
+            // the pills filtered a list that no longer exists, and
+            // the gift-code entry already lives on Premium.
             val ordered = serverTabSections(
                 tab = serverTab,
                 freeSections = freeSections,
@@ -790,7 +711,6 @@ fun Vpn5gServerSelectScreen(
                 sanctionSections = sanctionSections,
                 hasActiveSubscription = hasActiveSubscription(state),
                 isSubscriber = state.isSubscriber,
-                allFilter = allFilter,
             )
             // Sanctioned-apps tab header (v1.1.30): what this menu is
             // for, the premium lock for free users, and the empty
@@ -827,18 +747,16 @@ fun Vpn5gServerSelectScreen(
                     }
                 }
             }
-            // Pro locations (Lantern): on the ALL tab the locked
-            // countries come first, one Lantern row each — flag, country,
-            // fastest protocol + ping, gold lock. Tapping a locked row
+            // Pro locations (Lantern): the locked countries come
+            // first, one Lantern row each — flag, country, fastest
+            // protocol + ping, gold lock. Tapping a locked row
             // opens the subscription dialog; a subscriber taps to
             // connect to that country's fastest server. The header only
-            // shows when locked rows are actually listed (never under
-            // the "free" filter). v1.1.39: the same header introduces
-            // the locked teaser on the FREE tab.
-            if ((serverTab == Vpn5gServerTab.ALL && allFilter != "free" ||
-                    serverTab == Vpn5gServerTab.FREE) &&
-                lockedSections.isNotEmpty()
-            ) {
+            // shows when locked rows are actually listed. v1.1.39:
+            // the same header introduces the locked teaser on the
+            // FREE tab. v1.1.43 (item 4): the ALL tab is gone, so
+            // the header is FREE-only now.
+            if (serverTab == Vpn5gServerTab.FREE && lockedSections.isNotEmpty()) {
                 item(key = "pro_locations_header") {
                     Text(
                         text = stringResource(R.string.vpn5g_pro_locations),
@@ -850,14 +768,7 @@ fun Vpn5gServerSelectScreen(
                     )
                 }
             }
-            var promoShown = false
             ordered.forEach { (country, locked) ->
-                if (serverTab == Vpn5gServerTab.ALL && locked && !promoShown) {
-                    item(key = "bot_promo") {
-                        Vpn5gBotPromoCard(onOpenPremium = onOpenPremium)
-                    }
-                    promoShown = true
-                }
                 item(key = "country_${if (locked) "locked" else "free"}_${country.label}") {
                     // Premium tab (v1.1.2): fast servers grouped by
                     // country; tapping a country reveals its servers.
@@ -883,6 +794,11 @@ fun Vpn5gServerSelectScreen(
                         } else {
                             null
                         },
+                        // v1.1.43 (item 2): on the SPECIAL tab the
+                        // header shows flag + name + count + gold
+                        // lock when locked; the FREE teaser and the
+                        // SANCTIONED tab keep the old header.
+                        flagLockHeader = serverTab == Vpn5gServerTab.SPECIAL,
                         expandable = expandable,
                         expanded = !expandable ||
                             country.label in expandedSet,
@@ -949,8 +865,10 @@ fun Vpn5gServerSelectScreen(
  * pool as a teaser for free users (Aref's order: a free user must see
  * the configs waiting behind the subscription, so they know buying one
  * activates them); a subscriber has nothing locked, so the teaser is
- * empty for them. ALL / SPECIAL / SANCTIONED keep their existing
- * rules verbatim.
+ * empty for them. SPECIAL / SANCTIONED keep their existing rules
+ * verbatim. v1.1.43 (item 4): the ALL tab is removed — the mixed
+ * list needs no home, free countries live on FREE and locked
+ * countries on SPECIAL plus the FREE teaser.
  */
 internal fun serverTabSections(
     tab: Vpn5gServerTab,
@@ -959,7 +877,6 @@ internal fun serverTabSections(
     sanctionSections: List<Vpn5gCountryUi>,
     hasActiveSubscription: Boolean,
     isSubscriber: Boolean,
-    allFilter: String?,
 ): List<Pair<Vpn5gCountryUi, Boolean>> = when (tab) {
     // v1.1.39 (teaser): the locked pool, collapsed by country —
     // tapping a locked row/country opens the subscribe dialog.
@@ -967,17 +884,6 @@ internal fun serverTabSections(
         emptyList()
     } else {
         lockedSections.map { it to true }
-    }
-    // v1.1.36: a paying user has nothing locked — the ALL
-    // tab is the whole pool unlocked, whatever filter was
-    // left over from before the purchase.
-    Vpn5gServerTab.ALL -> if (hasActiveSubscription) {
-        freeSections.map { it to false }
-    } else when (allFilter) {
-        "sub" -> lockedSections.map { it to true }
-        "free" -> freeSections.map { it to false }
-        else -> lockedSections.map { it to true } +
-            freeSections.map { it to false }
     }
     // v1.1.36: the Pro tab is the paid pool — for a paying
     // user that is everything usable, unlocked; it must
@@ -991,8 +897,8 @@ internal fun serverTabSections(
     // failover-priority order. Premium-only (Aref's
     // order — most features premium): free users see
     // the lock notice below instead of the list. Free
-    // servers in these countries stay on the FREE/ALL
-    // tabs, so no free basic is removed.
+    // servers in these countries stay on the FREE tab,
+    // so no free basic is removed.
     // v1.1.31 (Aref's order): this tab is for PURCHASE
     // codes only — an active paid subscription
     // (isSubscriber) opens it; a gift code alone
@@ -1003,6 +909,35 @@ internal fun serverTabSections(
         emptyList()
     }
 }
+
+/**
+ * Whether the search box shows on [tab] (v1.1.43, item 4, pure —
+ * JVM-tested): every remaining tab has it (FREE, SPECIAL,
+ * SANCTIONED). The box was hidden on FREE before v1.1.43; the list
+ * below was already filtered through searchedCountries, so showing
+ * it on FREE needs no new filtering logic.
+ */
+internal fun isServerSearchVisible(tab: Vpn5gServerTab): Boolean =
+    tab in Vpn5gServerTab.entries
+
+/**
+ * What a country header shows (v1.1.43, item 2, pure —
+ * JVM-tested): the flag of the country's first server ("🌐"
+ * when the group has no server yet) and whether the group is
+ * locked ([Vpn5gCountryUi.isFree] false). The SPECIAL tab renders
+ * flag + name + count + gold lock from this; the FREE teaser and
+ * the SANCTIONED tab keep their text header.
+ */
+internal data class CountryHeaderDisplay(
+    val flag: String,
+    val locked: Boolean,
+)
+
+internal fun countryHeaderDisplay(country: Vpn5gCountryUi): CountryHeaderDisplay =
+    CountryHeaderDisplay(
+        flag = country.servers.firstOrNull()?.flag ?: "🌐",
+        locked = !country.isFree,
+    )
 
 /**
  * The only name a server row may show: the Persian country name, the
@@ -1025,44 +960,6 @@ private fun vpn5gSearchFieldColors() = OutlinedTextFieldDefaults.colors(
 )
 
 @Composable
-private fun Vpn5gBotPromoCard(onOpenPremium: () -> Unit) {
-    // v1.1.15: the ALL-tab promo card opens Premium (no buy button in
-    // All Locations); buying stays inside Premium.
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(16.dp))
-            .background(Vpn5gTeal.copy(alpha = 0.25f))
-            .clickable(
-                role = Role.Button,
-                onClickLabel = stringResource(R.string.vpn5g_premium_banner_button),
-            ) {
-                onOpenPremium()
-            }
-            .padding(16.dp)
-    ) {
-        Text(
-            text = stringResource(R.string.vpn5g_bot_promo_title),
-            color = Vpn5gOnDark,
-            fontSize = 16.sp,
-            fontWeight = FontWeight.Bold,
-        )
-        Text(
-            text = stringResource(R.string.vpn5g_bot_promo_body),
-            color = Vpn5gOnDarkMuted,
-            fontSize = 13.sp,
-        )
-        Spacer(Modifier.height(8.dp))
-        Text(
-            text = stringResource(R.string.vpn5g_premium_banner_button),
-            color = Color.White,
-            fontSize = 14.sp,
-            fontWeight = FontWeight.Bold,
-        )
-    }
-}
-
-@Composable
 private fun Vpn5gCountrySection(
     country: Vpn5gCountryUi,
     onServerTap: (String) -> Unit,
@@ -1072,6 +969,15 @@ private fun Vpn5gCountrySection(
     /** Collapsed groups hide their servers until tapped. */
     expanded: Boolean = true,
     onToggleExpand: (() -> Unit)? = null,
+    /**
+     * v1.1.43 (item 2, SPECIAL tab only): the header shows the
+     * country's flag + name + count + a gold lock icon when locked
+     * (the lock replaces the «نیاز به اشتراک» text). The flag and
+     * lock come from [countryHeaderDisplay]. FREE teaser and
+     * SANCTIONED headers keep the old text form (flagLockHeader
+     * false). Subscribers see no lock: their sections are free.
+     */
+    flagLockHeader: Boolean = false,
 ) {
     Column {
         Row(
@@ -1093,6 +999,14 @@ private fun Vpn5gCountrySection(
                     }
                 ),
         ) {
+            val header = countryHeaderDisplay(country)
+            if (flagLockHeader) {
+                Text(
+                    text = header.flag,
+                    fontSize = 20.sp,
+                    modifier = Modifier.padding(end = 8.dp),
+                )
+            }
             Text(
                 text = country.label,
                 color = Vpn5gOnDark,
@@ -1107,12 +1021,20 @@ private fun Vpn5gCountrySection(
             )
             if (!country.isFree) {
                 Spacer(Modifier.weight(1f))
-                Text(
-                    text = stringResource(R.string.vpn5g_needs_subscription),
-                    color = Vpn5gGold,
-                    fontSize = 13.sp,
-                    fontWeight = FontWeight.Bold,
-                )
+                if (flagLockHeader) {
+                    // Gold lock, same as the Lantern locked rows
+                    // (Vpn5gLanternServerRow): no text, the icon is
+                    // the lock. The row's click label still names
+                    // the subscription action for TalkBack.
+                    Vpn5gLockIcon(color = Vpn5gGold, size = 18.dp)
+                } else {
+                    Text(
+                        text = stringResource(R.string.vpn5g_needs_subscription),
+                        color = Vpn5gGold,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Bold,
+                    )
+                }
             }
             if (expandable) {
                 Spacer(Modifier.width(8.dp))

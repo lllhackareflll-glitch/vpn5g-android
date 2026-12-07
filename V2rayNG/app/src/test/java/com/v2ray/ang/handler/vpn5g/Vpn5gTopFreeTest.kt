@@ -56,14 +56,60 @@ class Vpn5gTopFreeTest {
     }
 
     @Test
-    fun test_tcp_only_never_free() {
-        // v1.1.7: a 1 ms TCP-only ping must never buy a free slot — only
-        // servers with a real through-the-proxy ping can be free.
+    fun test_tcp_only_tops_up_when_eligible_pool_short() {
+        // v1.1.43 (item 1a, Aref's order): the v1.1.7 "TCP-only
+        // servers are never free" rule is relaxed for the free
+        // tier — when the real-verified pool is short, TCP-pinged
+        // live servers fill the list up to 20. Real-pinged first.
         val servers = listOf(
             server("fake-fast", 1L, realPing = false),
             server("real-slow", 900L, realPing = true),
         )
-        assertEquals(setOf("real-slow"), Vpn5gSync.selectFreeGuids(servers))
+        assertEquals(setOf("real-slow", "fake-fast"), Vpn5gSync.selectFreeGuids(servers))
+    }
+
+    @Test
+    fun test_top_up_reaches_20_with_real_first() {
+        // Aref's phone: 8 real-verified + 30 TCP-pinged live
+        // servers — the free list is 20, the 8 real ones first.
+        val real = (1..8).map { server("real$it", it * 10L) }
+        val tcp = (1..30).map { server("tcp$it", 1000L + it * 10L, realPing = false) }
+        val free = Vpn5gSync.selectFreeGuids(real + tcp)
+        assertEquals(20, free.size)
+        assertTrue(free.containsAll((1..8).map { "real$it" }.toSet()))
+        assertEquals(12, free.count { it.startsWith("tcp") })
+    }
+
+    @Test
+    fun test_failed_servers_never_fill() {
+        // Ping -1 (failed the real test) never buys a free slot,
+        // even as top-up — only a probe response counts as active.
+        val servers = listOf(
+            server("dead", -1L, realPing = false),
+            server("unprobed", 0L, realPing = false),
+            server("real", 10L),
+        )
+        assertEquals(setOf("real"), Vpn5gSync.selectFreeGuids(servers))
+    }
+
+    @Test
+    fun test_fill_is_fastest_tcp_first() {
+        // The fill is sorted fastest first, after real + seeds.
+        val servers = listOf(
+            server("tcp-slow", 900L, realPing = false),
+            server("real", 10L),
+            server("tcp-fast", 50L, realPing = false),
+            server("seed", 0L, realPing = false, isSeed = true),
+        )
+        val ordered = Vpn5gSync.freeEligibleSorted(servers) +
+            Vpn5gSync.freeFillSorted(
+                servers,
+                Vpn5gSync.freeEligibleSorted(servers).map { it.guid }.toSet(),
+            )
+        assertEquals(
+            listOf("real", "seed", "tcp-fast", "tcp-slow"),
+            ordered.map { it.guid },
+        )
     }
 
     @Test
@@ -169,14 +215,15 @@ class Vpn5gTopFreeTest {
     }
 
     @Test
-    fun test_tcp_only_non_seed_still_never_free() {
-        // The seed exception is narrow: a TCP-only ping without seed
-        // trust still buys nothing.
+    fun test_tcp_only_non_seed_tops_up_now() {
+        // v1.1.43 (item 1a): the seed exception is no longer
+        // narrow — a TCP-only ping without seed trust tops the
+        // list up too, after the eligible servers.
         val servers = listOf(
             server("fake-fast", 1L, realPing = false),
             server("seed", 0L, realPing = false, isSeed = true),
         )
-        assertEquals(setOf("seed"), Vpn5gSync.selectFreeGuids(servers))
+        assertEquals(setOf("seed", "fake-fast"), Vpn5gSync.selectFreeGuids(servers))
     }
 
     @Test

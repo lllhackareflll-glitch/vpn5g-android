@@ -1303,6 +1303,29 @@ object Vpn5gSync {
     }
 
     /**
+     * Top-up pool for the free tier (v1.1.43, item 1a, Aref's order):
+     * servers in the live pool that are NOT free-eligible yet but
+     * answered a TCP probe (ping > 0) — alive right now, just not
+     * real-verified yet. Sorted fastest first. Failed servers
+     * (ping -1, failed the real test) are never filled in, and
+     * never-probed servers (ping 0) are not either — only a probe
+     * response counts as "active". This is the same fill the paid
+     * tiers already use (v1.1.22); the free tier now uses it too,
+     * so the free list reaches 20 ACTIVE servers instead of only
+     * the real-verified few (Aref's phone: 8). The tunnel
+     * verification + failover still guard a dead pick, exactly as
+     * for the paid-tier fill. Pure, JVM-tested.
+     */
+    internal fun freeFillSorted(
+        servers: List<Vpn5gServerUi>,
+        eligibleGuids: Set<String>,
+    ): List<Vpn5gServerUi> {
+        return servers
+            .filter { it.guid !in eligibleGuids && !it.hasRealPing && it.pingMillis > 0 }
+            .sortedBy { it.pingMillis }
+    }
+
+    /**
      * Free tier (v1.1.2, v1.1.7): the [FREE_SERVER_COUNT] fastest-pinging configs
      * are free; every other config is premium-locked. Pure function (no
      * Android APIs) so it is covered by JVM unit tests. Only servers with
@@ -1313,12 +1336,22 @@ object Vpn5gSync {
      * (unknown ping, sorted after the real-pinged ones) — otherwise a
      * fresh install shows no free server at all until the first real
      * probe finishes, and the first screen loses the user.
+     * v1.1.43 (item 1a, Aref's order): when the real-verified + seed
+     * pool is smaller than [FREE_SERVER_COUNT], the list tops up
+     * from TCP-pinged live servers ([freeFillSorted]) up to the
+     * count — real-pinged first, then the fill, never a failed
+     * server. This deliberately relaxes the v1.1.7 "TCP-only servers
+     * are never free" rule for the free tier: the live pool is
+     * verified live by the server, and the tunnel verification +
+     * failover guard a dead pick (same rationale as the v1.1.22
+     * paid-tier fill).
      */
     fun selectFreeGuids(
         servers: List<Vpn5gServerUi>,
         count: Int = FREE_SERVER_COUNT,
     ): Set<String> {
-        return freeEligibleSorted(servers)
+        val eligible = freeEligibleSorted(servers)
+        return (eligible + freeFillSorted(servers, eligible.map { it.guid }.toSet()))
             .take(count)
             .map { it.guid }
             .toSet()
@@ -1353,7 +1386,12 @@ object Vpn5gSync {
      * auto picker still prefers them and the tunnel verification +
      * failover still guard a dead pick. Servers whose ping was
      * withdrawn (-1, failed the real test) are never filled in.
-     * The FREE tier is unchanged: TCP-only servers are never free.
+     * v1.1.43 (item 1a, Aref's order): the FREE tier now tops up
+     * from the same fill — the free list is 20 ACTIVE servers,
+     * not only the real-verified few (Aref's phone: 8). The
+     * v1.1.7 "TCP-only servers are never free" rule is relaxed
+     * for the free tier, with tunnel verification + failover
+     * guarding a dead pick (same rationale as the paid fill).
      * v1.1.36: the SUBSCRIBER fill is the whole pool — the fill
      * lists above only bound the GIFT tier now.
      */
@@ -1366,10 +1404,9 @@ object Vpn5gSync {
         // Paid-tier fill (v1.1.22): fastest TCP-pinged servers not
         // already eligible, so a gift/sub unlocks real countries even
         // when the verified set is tiny. Failed servers (ping -1)
-        // are never filled in.
-        val fill = servers
-            .filter { it.guid !in eligibleGuids && !it.hasRealPing && it.pingMillis > 0 }
-            .sortedBy { it.pingMillis }
+        // are never filled in. v1.1.43: the free tier tops up from
+        // the same fill ([freeFillSorted]).
+        val fill = freeFillSorted(servers, eligibleGuids)
         return when (tier) {
             // v1.1.36: a subscriber uses the whole pool — every
             // server, pinged or not. The ping only ranks the
@@ -1381,7 +1418,9 @@ object Vpn5gSync {
                 .take(Vpn5gConstants.GIFT_SERVER_COUNT)
                 .map { it.guid }
                 .toSet()
-            Vpn5gSubscriptionStatus.Vpn5gTier.FREE -> eligible
+            // v1.1.43 (item 1a): the free tier tops up from the
+            // TCP-pinged fill too — 20 ACTIVE servers, real first.
+            Vpn5gSubscriptionStatus.Vpn5gTier.FREE -> (eligible + fill)
                 .take(FREE_SERVER_COUNT)
                 .map { it.guid }
                 .toSet()

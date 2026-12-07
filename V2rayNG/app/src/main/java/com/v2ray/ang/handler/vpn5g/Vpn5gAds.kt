@@ -28,6 +28,16 @@ object Vpn5gAds {
     const val MIN_DURATION_SECONDS = 1
     const val MAX_DURATION_SECONDS = 20
 
+    /**
+     * Reconnect interstitial bounds (v1.1.43, item 1, Aref's order):
+     * the ad shown before a reconnect after the free 30-minute
+     * session ends runs 5..15 seconds — the ad's own configured
+     * duration, clamped into that window (below 5 → 5, above 15 →
+     * 15). The connect-count interstitial keeps the 1..20 s range.
+     */
+    const val RECONNECT_MIN_DURATION_SECONDS = 5
+    const val RECONNECT_MAX_DURATION_SECONDS = 15
+
     /** Duration when the config enables the interstitial but sets none. */
     const val DEFAULT_DURATION_SECONDS = 10
 
@@ -58,11 +68,38 @@ object Vpn5gAds {
         val entries: Map<String, AdImpressions> = emptyMap(),
     )
 
-    /** Clamps an admin-set duration to the allowed 1..20 seconds. */
-    fun clampDuration(seconds: Int?): Int {
+    /**
+     * Clamps an admin-set duration to the allowed range. The
+     * connect-count interstitial uses the default 1..20 seconds;
+     * the reconnect interstitial (v1.1.43, item 1) passes 5..15 s,
+     * so a reconnect ad never runs shorter than 5 s or longer
+     * than 15 s whatever the config says.
+     */
+    fun clampDuration(
+        seconds: Int?,
+        minSeconds: Int = MIN_DURATION_SECONDS,
+        maxSeconds: Int = MAX_DURATION_SECONDS,
+    ): Int {
         val s = seconds ?: DEFAULT_DURATION_SECONDS
-        return s.coerceIn(MIN_DURATION_SECONDS, MAX_DURATION_SECONDS)
+        return s.coerceIn(minSeconds, maxSeconds)
     }
+
+    /**
+     * Whether the background server-list refresh starts behind the
+     * reconnect interstitial (v1.1.43, item 1, refinement 2,
+     * Aref's order «در حین این که تبلیغ نشون داده میشه پشت پرده
+     * بروزرسانی سرور بشه»): only when the ad is the timer-expiry
+     * reconnect ad, and only when no refresh is already running —
+     * an in-flight refresh is left to finish, never duplicated.
+     * Pure, JVM-tested. The refresh itself is the app's normal
+     * [Vpn5gSync.refresh] (same sources, dedup, caps, cache
+     * write), started by the ViewModel; a failure is silent and
+     * the reconnect falls back to the existing list.
+     */
+    fun shouldRefreshBehindReconnectAd(
+        timerAdDue: Boolean,
+        isRefreshing: Boolean,
+    ): Boolean = timerAdDue && !isRefreshing
 
     /** Hard daily cap of ads/announcements for premium users (v1.1.30). */
     const val PREMIUM_DAILY_AD_CAP = 1
@@ -116,6 +153,14 @@ object Vpn5gAds {
      * include still gets at most ONE ad per day — when
      * [premiumDailyCapReached] says today's slot is used (by an ad
      * or a link-bearing announcement), no interstitial shows.
+     *
+     * v1.1.43 (item 1b): [timerAdDue] is an additional due condition
+     * alongside the connect count — a free user's 30-minute session
+     * just ended (Vpn5gTimer), so the next connect owes ONE
+     * fullscreen ad first, whatever the connect number is. It never
+     * applies to subscribers or the gift tier (no timer there), and
+     * it still needs the interstitial enabled in the config — when
+     * nothing is due or enabled, the connect starts at once.
      */
     fun shouldShowInterstitial(
         ads: AdsRemote?,
@@ -124,9 +169,11 @@ object Vpn5gAds {
         isGift: Boolean,
         impressions: AdImpressionStore = AdImpressionStore(),
         today: String = java.time.LocalDate.now().toString(),
+        timerAdDue: Boolean = false,
     ): Boolean {
         val interstitial = ads?.interstitial ?: return false
         if (interstitial.enabled != true) return false
+        if (timerAdDue && !isSubscriber && !isGift) return true
         val from = (interstitial.show_from_connect_number
             ?: DEFAULT_SHOW_FROM_CONNECT_NUMBER).coerceAtLeast(1)
         if (completedSessions + 1 < from) return false
@@ -217,7 +264,11 @@ object Vpn5gAds {
      * ad first (the bot orders them by schedule), else the admin
      * interstitial. Null when nothing is due or enabled — then the
      * connect starts at once, with no ad. User ads use the same
-     * admin-set interstitial duration (1..20 s).
+     * admin-set interstitial duration.
+     * v1.1.43 (item 1, refinement 1): when [timerAdDue] is true the
+     * ad is the reconnect ad after the free 30-minute session, so
+     * its duration is the ad's own configured duration clamped to
+     * 5..15 seconds; the connect-count flow keeps the 1..20 s range.
      */
     fun pickInterstitial(
         ads: AdsRemote?,
@@ -225,8 +276,17 @@ object Vpn5gAds {
         hour: Int,
         today: String = java.time.LocalDate.now().toString(),
         redeemedCodes: Set<String> = emptySet(),
+        timerAdDue: Boolean = false,
     ): InterstitialAdUi? {
-        val duration = clampDuration(ads?.interstitial?.duration_seconds)
+        val duration = if (timerAdDue) {
+            clampDuration(
+                ads?.interstitial?.duration_seconds,
+                RECONNECT_MIN_DURATION_SECONDS,
+                RECONNECT_MAX_DURATION_SECONDS,
+            )
+        } else {
+            clampDuration(ads?.interstitial?.duration_seconds)
+        }
         val userAd = ads?.user_ads
             ?.filter {
                 isUserAdDue(

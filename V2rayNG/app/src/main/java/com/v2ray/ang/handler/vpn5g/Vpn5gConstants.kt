@@ -677,6 +677,16 @@ object Vpn5gConstants {
     /** Unique WorkManager name for the 30-minute disconnect work. */
     const val DISCONNECT_WORK_NAME = "vpn5g_30min_disconnect"
 
+    /**
+     * Set when a free user's 30-minute session ends (v1.1.43, item 1b):
+     * the NEXT user connect must show one fullscreen interstitial ad
+     * FIRST and only connect after the full view. Cleared when the ad
+     * is fully viewed (or when no ad content exists to show); an
+     * early-closed ad leaves it set, so the next attempt shows the
+     * ad again. Subscribers and the gift tier never set it (no timer).
+     */
+    const val KEY_TIMER_AD_DUE = "vpn5g_timer_ad_due"
+
     /** Schemes accepted as single-config deep links. */
     val CONFIG_SCHEMES = setOf("vmess", "vless", "trojan", "ss")
 
