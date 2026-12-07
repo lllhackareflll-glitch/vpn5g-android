@@ -131,4 +131,82 @@ class Vpn5gCountryGroupsTest {
         assertEquals(listOf("US", "DE", "CA", "NL"), groups.map { it.code })
         assertEquals(2, groups[1].servers.size)
     }
+
+    @Test
+    fun test_merge_enrichment_keeps_old_code_when_fresh_is_blank() {
+        // v1.1.42 (item 2): a reload must never wipe enrichment.
+        val old = listOf(
+            Vpn5gCountryUi(
+                label = "آمریکا", isFree = true,
+                servers = listOf(
+                    Vpn5gServerUi(
+                        guid = "g1", name = "s1", country = "آمریکا",
+                        pingMillis = 100, isSelected = false,
+                        flag = "🇺🇸", countryNameFa = "آمریکا", countryCode = "US",
+                    ),
+                ),
+            ),
+        )
+        val fresh = listOf(
+            Vpn5gCountryUi(
+                label = "آمریکا", isFree = true,
+                servers = listOf(
+                    Vpn5gServerUi(
+                        guid = "g1", name = "s1", country = "آمریکا",
+                        pingMillis = 90, isSelected = false,
+                        flag = "🌐", countryNameFa = "", countryCode = "",
+                    ),
+                ),
+            ),
+        )
+        val merged = Vpn5gCountryGroups.mergeEnrichment(old, fresh)
+        val server = merged.single().servers.single()
+        assertEquals("US", server.countryCode)
+        assertEquals("🇺🇸", server.flag)
+        assertEquals("آمریکا", server.countryNameFa)
+        // The fresh measurement still wins.
+        assertEquals(90L, server.pingMillis)
+    }
+
+    @Test
+    fun test_merge_enrichment_fresh_code_wins_and_new_servers_pass_through() {
+        val old = listOf(
+            Vpn5gCountryUi(
+                label = "آمریکا", isFree = true,
+                servers = listOf(
+                    Vpn5gServerUi(
+                        guid = "g1", name = "s1", country = "آمریکا",
+                        pingMillis = 100, isSelected = false,
+                        flag = "🇺🇸", countryNameFa = "آمریکا", countryCode = "US",
+                    ),
+                ),
+            ),
+        )
+        val fresh = listOf(
+            Vpn5gCountryUi(
+                label = "آمریکا", isFree = true,
+                servers = listOf(
+                    Vpn5gServerUi(
+                        guid = "g1", name = "s1", country = "آمریکا",
+                        pingMillis = 90, isSelected = false,
+                        flag = "🇺🇸", countryNameFa = "آمریکا", countryCode = "US",
+                    ),
+                    Vpn5gServerUi(
+                        guid = "g2", name = "s2", country = "آلمان",
+                        pingMillis = 80, isSelected = false,
+                        flag = "🌐", countryNameFa = "", countryCode = "",
+                    ),
+                ),
+            ),
+        )
+        val merged = Vpn5gCountryGroups.mergeEnrichment(old, fresh)
+        assertEquals("US", merged.single().servers[0].countryCode)
+        assertEquals("", merged.single().servers[1].countryCode)
+    }
+
+    @Test
+    fun test_merge_enrichment_empty_old_returns_fresh() {
+        val fresh = listOf(Vpn5gCountryUi("آمریکا", true, emptyList()))
+        assertEquals(fresh, Vpn5gCountryGroups.mergeEnrichment(emptyList(), fresh))
+    }
 }

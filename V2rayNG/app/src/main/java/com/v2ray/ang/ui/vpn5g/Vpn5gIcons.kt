@@ -363,6 +363,30 @@ fun Vpn5gMenuIcon(color: Color, size: Dp = 24.dp, modifier: Modifier = Modifier)
     }
 }
 
+/** Close (X) for the centered announcement dialog (v1.1.42, item 7): two diagonal lines. */
+@Composable
+fun Vpn5gCloseIcon(color: Color, size: Dp = 24.dp, modifier: Modifier = Modifier) {
+    Canvas(modifier = modifier.size(size)) {
+        val w = this.size.width
+        val h = this.size.height
+        val stroke = w * 0.10f
+        drawLine(
+            color,
+            Offset(w * 0.20f, h * 0.20f),
+            Offset(w * 0.80f, h * 0.80f),
+            stroke,
+            StrokeCap.Round,
+        )
+        drawLine(
+            color,
+            Offset(w * 0.80f, h * 0.20f),
+            Offset(w * 0.20f, h * 0.80f),
+            stroke,
+            StrokeCap.Round,
+        )
+    }
+}
+
 /** Bell for the announcements button (v1.1.21): dome + skirt + clapper. */
 @Composable
 fun Vpn5gBellIcon(color: Color, size: Dp = 24.dp, modifier: Modifier = Modifier) {

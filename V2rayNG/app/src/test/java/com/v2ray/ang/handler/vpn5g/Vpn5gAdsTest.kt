@@ -370,4 +370,19 @@ class Vpn5gAdsTest {
             Vpn5gAds.shouldShowInterstitial(config, 1, true, false, used, "2026-11-27")
         )
     }
+
+    @Test
+    fun test_update_announcement_ids() {
+        // v1.1.42 (item 8): update announcements reach everyone.
+        assertTrue(Vpn5gAds.isUpdateAnnouncement(AnnouncementRemote(id = "update-1.1.42")))
+        assertTrue(
+            Vpn5gAds.isUpdateAnnouncement(
+                AnnouncementRemote(id = "update-1.1.41-20261207")
+            )
+        )
+        assertFalse(Vpn5gAds.isUpdateAnnouncement(AnnouncementRemote(id = "v1.1.41-20261207")))
+        assertFalse(Vpn5gAds.isUpdateAnnouncement(AnnouncementRemote(id = "gift-332984")))
+        assertFalse(Vpn5gAds.isUpdateAnnouncement(AnnouncementRemote(id = null)))
+        assertFalse(Vpn5gAds.isUpdateAnnouncement(null))
+    }
 }

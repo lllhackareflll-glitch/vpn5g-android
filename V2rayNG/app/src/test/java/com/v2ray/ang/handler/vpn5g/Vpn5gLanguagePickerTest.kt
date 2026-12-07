@@ -43,4 +43,12 @@ class Vpn5gLanguagePickerTest {
     fun test_default_suggestion_is_persian() {
         assertEquals("fa", Vpn5gLanguagePicker.DEFAULT_SUGGESTION.code)
     }
+
+    @Test
+    fun test_picker_shows_only_when_nothing_chosen() {
+        // v1.1.42 (item 6): the gate reads the dedicated "chosen" flag,
+        // not PREF_LANGUAGE (which the locale migration pre-writes).
+        assertTrue(Vpn5gLanguagePicker.shouldShowPicker(false))
+        assertFalse(Vpn5gLanguagePicker.shouldShowPicker(true))
+    }
 }

@@ -123,6 +123,28 @@ object Vpn5gGeoIp {
         return null
     }
 
+    /**
+     * ISO code for a STORED country name (v1.1.42, item 2): the sync stores
+     * the country as a Persian name on the profile (`profile.country`), while
+     * the remark — the only place `countryFromRemark` looks — is replaced
+     * with the bot name. A bare ISO code passes through; a Persian name maps
+     * via [FA_NAME_TO_CODE] (exact, then contained); anything else is null.
+     * Pure, JVM-tested.
+     */
+    fun codeForCountryName(name: String?): String? {
+        val text = name?.trim().orEmpty()
+        if (text.isEmpty()) return null
+        val upper = text.uppercase(Locale.US)
+        if (upper.length == 2 && upper.all { it in 'A'..'Z' } && ISO_CODES.contains(upper)) {
+            return upper
+        }
+        FA_NAME_TO_CODE[text]?.let { return it }
+        for ((faName, code) in FA_NAME_TO_CODE) {
+            if (text.contains(faName)) return code
+        }
+        return null
+    }
+
     /** Best-effort country for a profile: remark first, then host GeoIP. */
     suspend fun countryForProfile(
         context: Context,

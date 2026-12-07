@@ -884,9 +884,17 @@ object Vpn5gSync {
             val unique = spreadSample(validated, QUICK_CANDIDATE_CAP)
             onProgress?.invoke(Vpn5gStartupProgress.Stage.PARSE_VALIDATE, 1f)
             onProgress?.invoke(Vpn5gStartupProgress.Stage.TCP_PING, 0f)
-            // Defaults (8-way, no deadline): the quick path pings
-            // its whole 150-candidate sample exactly as before.
-            val (live, _) = tcpPingCandidates(unique)
+            // v1.1.42 (item 1): bound the TCP stage to the quick
+            // budget — no new ping starts after it, so the quick path
+            // cannot overrun the 20 s first-screen deadline and have
+            // its work discarded by the startup timeout. Candidates
+            // the deadline did not reach come back as unpinged and
+            // are NOT counted as dropped: their stored profiles are
+            // carried over by the merge below, so the deadline can
+            // never shrink the list.
+            val (live, unpinged) = tcpPingCandidates(
+                unique, startDeadlineMs = QUICK_TOTAL_BUDGET_MS
+            )
             val dropped = unique.size - live.size
             onProgress?.invoke(Vpn5gStartupProgress.Stage.TCP_PING, 1f)
             if (live.isEmpty()) {
@@ -909,13 +917,20 @@ object Vpn5gSync {
             // 150-candidate sample — without the merge it would
             // replace the stored list with that sample on every app
             // start. Merge in every stored server this round did not
-            // prove dead (same rule as the full refresh; no deadline
-            // here, so nothing is unpinged).
+            // prove dead (same rule as the full refresh; unpinged
+            // candidates are excluded from the dropped set below, so
+            // the deadline never shrinks the list).
+            // v1.1.42 (item 1): unpinged candidates (the deadline did
+            // not reach them) are not dropped — only candidates this
+            // round actually pinged dead lose their stored profile.
+            val unpingedKeys = unpinged.map { (profile, _) ->
+                Vpn5gServerValidator.dedupeKey(profile)
+            }.toSet()
             val quickDroppedKeys = unique.map { (profile, _) ->
                 Vpn5gServerValidator.dedupeKey(profile)
             }.toSet() - live.map { (profile, _, _) ->
                 Vpn5gServerValidator.dedupeKey(profile)
-            }.toSet()
+            }.toSet() - unpingedKeys
             val mergedQuickLive = mergeKeptServers(
                 live,
                 storedProfilesWithDelays(subId)
@@ -1442,6 +1457,14 @@ object Vpn5gSync {
             val label = profile.country?.trim().orEmpty().ifEmpty { key }
             labels.putIfAbsent(key, label)
             val remarkCountry = Vpn5gGeoIp.countryFromRemark(profile.remarks)
+            // v1.1.42 (item 2): the remark carries no country — the
+            // sync replaced it with the bot name — but the stored
+            // profile country does (parseValidateCandidates derives it
+            // from the raw remark / source country first). Fall back to
+            // it, so the list never shows blank codes waiting for the
+            // enrichment pass.
+            val storedCode = Vpn5gGeoIp.codeForCountryName(profile.country)
+            val countryCode = remarkCountry?.code ?: storedCode ?: ""
             byCountry.getOrPut(key) { mutableListOf() }.add(
                 Vpn5gServerUi(
                     guid = guid,
@@ -1457,9 +1480,11 @@ object Vpn5gSync {
                     // real probe already failed (ping withdrawn to -1)
                     // loses its seed trust at once.
                     isSeed = dedupeKey in seedKeys && ping >= 0L,
-                    flag = remarkCountry?.flag ?: "🌐",
-                    countryNameFa = remarkCountry?.nameFa ?: "",
-                    countryCode = remarkCountry?.code ?: "",
+                    flag = remarkCountry?.flag
+                        ?: storedCode?.let { Vpn5gGeoIp.flagFor(it) } ?: "🌐",
+                    countryNameFa = remarkCountry?.nameFa
+                        ?: storedCode?.let { Vpn5gGeoIp.nameFaFor(it) } ?: "",
+                    countryCode = countryCode,
                     host = profile.server.orEmpty(),
                     // EConfigType schemes carry a "://" suffix ("vless://").
                     protocol = profile.configType.protocolScheme
@@ -1614,7 +1639,16 @@ object Vpn5gSync {
     suspend fun loadBundledFallback(context: Context): Int = withContext(Dispatchers.IO) {
         try {
             val subId = ensureSubscriptionId()
-            if (MmkvManager.decodeServerList(subId).isNotEmpty()) return@withContext 0
+            // v1.1.42 (item 1): a non-empty GUID list whose profiles all
+            // fail to decode is an EMPTY pool — the seed must still
+            // import, or startup lands on the fatal "no server" screen
+            // with a corrupt list in storage. The import replaces the
+            // stored list (append = false below), so this is the
+            // recovery for that state.
+            val storedUsable = MmkvManager.decodeServerList(subId).any { guid ->
+                MmkvManager.decodeServerConfig(guid) != null
+            }
+            if (storedUsable) return@withContext 0
             val body = context.applicationContext.assets.open(ASSET_FALLBACK_SERVERS)
                 .bufferedReader().use { it.readText() }
             val entries = JsonUtil.fromJsonSafe(body, Array<FallbackEntry>::class.java)

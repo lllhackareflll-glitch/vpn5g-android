@@ -518,7 +518,31 @@ object Vpn5gSubscriptionStatus {
                 // overwrite an active cache even when the RPC merge
                 // below was merely Unavailable. Only the final
                 // effective result is persisted (see below).
-                withVolumeCap(result.subscription)
+                val capped = withVolumeCap(result.subscription)
+                // v1.1.42 (item 3): restore the cumulative usage from
+                // the usage table — the counter is MMKV-only, so a
+                // reinstall resets it to 0 without this. The server
+                // value is only the restore baseline, max-merged with
+                // the row's own seed (bot-written
+                // subscription_gb_used_mb); a failed fetch changes
+                // nothing, and ensureGrant still seeds from this
+                // field when the grant changes.
+                val grantKey = Vpn5gVolume.grantKeyFor(capped)
+                if (grantKey != null) {
+                    val serverBytes = runCatching {
+                        Vpn5gUsageSync.fetchUsage(session, grantKey)
+                    }.getOrNull()
+                    val merged = Vpn5gUsageSync.mergeUsageBytes(
+                        capped.volumeUsedServerBytes, serverBytes
+                    )
+                    if (merged != capped.volumeUsedServerBytes) {
+                        capped.copy(volumeUsedServerBytes = merged)
+                    } else {
+                        capped
+                    }
+                } else {
+                    capped
+                }
             }
             FetchResult.NoRow -> {
                 // v1.1.25: do NOT overwrite the cache with "none" yet.

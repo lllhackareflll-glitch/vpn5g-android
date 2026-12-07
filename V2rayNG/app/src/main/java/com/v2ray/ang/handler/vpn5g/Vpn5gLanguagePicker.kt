@@ -33,6 +33,16 @@ object Vpn5gLanguagePicker {
     /** True on first launch: no language ever chosen (PREF_LANGUAGE missing). */
     fun isFirstLaunch(storedCode: String?): Boolean = storedCode == null
 
+    /**
+     * True when the picker must show (v1.1.42, item 6): only when no
+     * language was ever CHOSEN. The gate reads the dedicated
+     * `KEY_LANGUAGE_CHOSEN` flag, NOT PREF_LANGUAGE — AppLocaleManager's
+     * migration pre-writes PREF_LANGUAGE = "fa" on a fresh install, so
+     * `isFirstLaunch` above can never be true at launch time. Pure,
+     * JVM-tested.
+     */
+    fun shouldShowPicker(languageChosen: Boolean): Boolean = !languageChosen
+
     /** True when [code] is a language the picker may offer. */
     fun isOffered(code: String): Boolean =
         OFFERED_LANGUAGES.any { it.code == code }

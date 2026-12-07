@@ -84,6 +84,30 @@ object Vpn5gAutoConnect {
     const val DISCONNECT_TIMEOUT_MS = 5_000L
 
     /**
+     * Toggle debounce (v1.1.42, item 5): a tap within this window of
+     * the previous tap is ignored — ON, quickly OFF, then ON again used
+     * to wedge the connection (a start landing while the old core was
+     * still stopping is refused daemon-side). 750 ms is long past a
+     * double-tap and short enough that a deliberate second tap still
+     * feels instant.
+     */
+    const val TOGGLE_DEBOUNCE_MS = 750L
+
+    /** True when [nowMs] is at least [TOGGLE_DEBOUNCE_MS] after [lastToggleMs]. Pure. */
+    fun toggleDebounceElapsed(lastToggleMs: Long, nowMs: Long): Boolean =
+        nowMs - lastToggleMs >= TOGGLE_DEBOUNCE_MS
+
+    /**
+     * Bound on waiting for a previous stop to complete before the next
+     * connect emits its start (v1.1.42, item 5): disconnect completion is
+     * a precondition for the next connect — a normal stop lands in ~1 s,
+     * the disconnect timeout fires at 5 s, so 6 s always resolves one way
+     * or the other. On timeout the chain proceeds anyway (fails visibly,
+     * never wedges silently).
+     */
+    const val STOP_COMPLETION_WAIT_MS = 6_000L
+
+    /**
      * Pure state machine. An event that makes no sense in the current state
      * leaves the state unchanged — except USER_DISCONNECT, which lands in
      * DISCONNECTING from any live state (IDLE / FAILED / DISCONNECTING

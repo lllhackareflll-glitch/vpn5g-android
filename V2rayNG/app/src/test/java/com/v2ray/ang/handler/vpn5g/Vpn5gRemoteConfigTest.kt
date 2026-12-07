@@ -1,6 +1,7 @@
 package com.v2ray.ang.handler.vpn5g
 
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNotNull
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
@@ -147,6 +148,38 @@ class Vpn5gRemoteConfigTest {
         assertEquals("ایجنت TurkBot", links?.get(1)?.label_fa)
         assertNull(links?.get(1)?.url)
         assertEquals(true, links?.get(1)?.coming_soon)
+    }
+
+    @Test
+    fun test_ads_array_shape_maps_cap_fields() {
+        // v1.1.42 (side fix): the flat-array shape must carry the caps —
+        // dropping them made isUserAdDue see max=null = unlimited, so a
+        // gift ad (e.g. gift-332984, 3 views) never stopped.
+        val json = """
+            {
+              "ads": [
+                {"enabled": true, "id": "gift-332984", "text": "هدیه",
+                 "image_url": "https://img.example/g.png",
+                 "max_impressions": 3, "impressions_per_day": 1,
+                 "hour_windows": [[9, 12], [18, 21]]}
+              ]
+            }
+        """.trimIndent()
+        val config = Vpn5gRemoteConfig.parseForTest(json)
+        val ad = config?.ads?.user_ads?.singleOrNull()
+        assertNotNull(ad)
+        assertEquals(3, ad?.max_impressions)
+        assertEquals(1, ad?.impressions_per_day)
+        assertEquals(listOf(listOf(9, 12), listOf(18, 21)), ad?.hour_windows)
+        // And the cap is enforced downstream: 3/3 views, inside a window.
+        assertFalse(
+            Vpn5gAds.isUserAdDue(
+                ad!!,
+                Vpn5gAds.AdImpressions(total = 3, day = "2026-12-07", today = 1),
+                hour = 10,
+                today = "2026-12-07",
+            )
+        )
     }
 
     @Test

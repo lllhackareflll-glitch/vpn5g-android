@@ -569,6 +569,17 @@ object Vpn5gConstants {
     const val KEY_STARTUP_NOTICE_SHOWN = "vpn5g_startup_notice_shown"
 
     /**
+     * Language chosen (v1.1.42, item 6): true once the user picked a
+     * language in the first-launch picker or the drawer. This flag —
+     * NOT PREF_LANGUAGE — is the "already chosen" marker: AppLocaleManager's
+     * migration pre-writes PREF_LANGUAGE = "fa" on a fresh install, so
+     * PREF_LANGUAGE can never tell "missing" from "chosen". The flag is
+     * written synchronously on pick and never cleared except by app-data
+     * clear / reinstall.
+     */
+    const val KEY_LANGUAGE_CHOSEN = "vpn5g_language_chosen"
+
+    /**
      * Live tunnel speeds, published once a second by the :daemon
      * notification job (v1.1.15, speeds root-cause fix): the UI process
      * cannot query the core itself (different process), so the daemon
@@ -617,6 +628,15 @@ object Vpn5gConstants {
      * failover restarts keep counting (same session).
      */
     const val KEY_VOLUME_SESSION_BYTES = "vpn5g_volume_session_bytes"
+
+    /**
+     * Server usage-sync report thresholds (v1.1.42, item 3): the 1 s
+     * ticker reports the local counter to Supabase when it grew by at
+     * least this much since the last report, or when this long passed
+     * while the tunnel runs. Best-effort; a failed report changes nothing.
+     */
+    const val USAGE_REPORT_MIN_BYTES_DELTA = 50_000_000L
+    const val USAGE_REPORT_MIN_INTERVAL_MS = 5 * 60_000L
 
     /**
      * Persisted standby replacement queue (v1.1.33): the pre-ranked

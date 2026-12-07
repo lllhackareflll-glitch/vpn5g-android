@@ -15,6 +15,7 @@ import android.net.Uri
 import android.net.VpnService
 import android.os.Build
 import android.os.Bundle
+import android.os.SystemClock
 import android.provider.Settings
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.result.contract.ActivityResultContracts
@@ -66,6 +67,7 @@ import androidx.compose.material3.DrawerValue
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalNavigationDrawer
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
@@ -182,6 +184,7 @@ import com.v2ray.ang.handler.vpn5g.Vpn5gSync
 import com.v2ray.ang.handler.vpn5g.Vpn5gTamperCheck
 import com.v2ray.ang.handler.vpn5g.Vpn5gTimer
 import com.v2ray.ang.handler.vpn5g.Vpn5gTunnelCheck
+import com.v2ray.ang.handler.vpn5g.Vpn5gUsageSync
 import com.v2ray.ang.handler.vpn5g.Vpn5gVolumeStore
 import com.v2ray.ang.helper.MessageHelper
 import com.v2ray.ang.service.CoreVpnService
@@ -197,6 +200,7 @@ import com.v2ray.ang.util.JsonUtil
 import com.v2ray.ang.util.LogUtil
 import com.v2ray.ang.util.Utils
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
@@ -484,6 +488,26 @@ internal fun shouldShowStartupNotice(shownBefore: Boolean, dismissed: Boolean): 
 }
 
 /**
+ * Relaunch resync decision (v1.1.42, item 4, pure): the daemon is up but no
+ * connect chain is in flight — the state machine was left at IDLE by a fresh
+ * launch / process restart. A tunnel moving real traffic is CONNECTED at
+ * once; otherwise CREATING_TUNNEL, so the existing verification runs. Any
+ * other chain state is left alone (the caller handles it).
+ * JVM-tested in [Vpn5gConnectSwitchTest].
+ */
+internal fun resyncConnectState(
+    chainState: Vpn5gConnectState,
+    trafficFresh: Boolean,
+): Vpn5gConnectState {
+    if (chainState != Vpn5gConnectState.IDLE) return chainState
+    return if (trafficFresh) {
+        Vpn5gConnectState.CONNECTED
+    } else {
+        Vpn5gConnectState.CREATING_TUNNEL
+    }
+}
+
+/**
  * Home-screen ViewModel: owns sync, running state (via the daemon broadcast,
  * same channel as MainRepository), the 5-minute auto-refresh ticker and the
  * 1-second session-countdown ticker, plus post-connect tunnel verification
@@ -525,6 +549,22 @@ class Vpn5gHomeViewModel(application: Application) : AndroidViewModel(applicatio
      * service comes back.
      */
     private var disconnectTimeoutJob: Job? = null
+
+    /**
+     * Stop-completion gate (v1.1.42, item 5): disconnect completion is a
+     * precondition for the next connect — a start landing while the old
+     * core is still stopping is refused daemon-side and wedges the chain.
+     * Completed by default (no stop in flight); [userDisconnect] replaces
+     * it with a fresh uncompleted one, and the stop landing
+     * ([onRunningChanged] false) or the disconnect timeout completes it.
+     * [beginConnect] awaits it with a bounded timeout before emitting.
+     */
+    private var stopCompleted: CompletableDeferred<Unit> =
+        CompletableDeferred<Unit>().apply { complete(Unit) }
+
+    /** Last usage-sync report (v1.1.42, item 3): bytes + wall-clock ms, for the ticker throttle. */
+    private var lastUsageReportBytes: Long = 0L
+    private var lastUsageReportMs: Long = 0L
 
     /**
      * Entry-screen minimum-display gate (v1.1.32, Aref's order): the
@@ -691,7 +731,13 @@ class Vpn5gHomeViewModel(application: Application) : AndroidViewModel(applicatio
         val state = _uiState.value
         val isPremium = state.isSubscriber || state.isGift
         val hasLink = !announcement?.link_url.isNullOrBlank()
-        if (isPremium && hasLink && announcement != null) {
+        // v1.1.42 (item 8): an update announcement reaches EVERYONE —
+        // free and subscribers alike. It is exempt from the premium
+        // daily cap entirely: it is never hidden by it, and showing it
+        // never consumes the premium slot.
+        if (isPremium && hasLink && announcement != null &&
+            !Vpn5gAds.isUpdateAnnouncement(announcement)
+        ) {
             val today = java.time.LocalDate.now().toString()
             if (Vpn5gAds.premiumDailyCapReached(adImpressions, today)) return null
             adImpressions = Vpn5gAds.recordImpression(
@@ -862,6 +908,9 @@ class Vpn5gHomeViewModel(application: Application) : AndroidViewModel(applicatio
      * drawer reopens on the stored value.
      */
     fun setLanguage(code: String) {
+        // v1.1.42 (item 6): a drawer pick is a choice too — mark it,
+        // so the first-launch picker can never reappear afterwards.
+        MmkvManager.encodeSettings(Vpn5gConstants.KEY_LANGUAGE_CHOSEN, true)
         AppLocaleManager.setApplicationLanguage(code)
         _uiState.update { it.copy(languageCode = code) }
         // v1.1.41 (item 11c): the activity recreates, but the
@@ -877,6 +926,11 @@ class Vpn5gHomeViewModel(application: Application) : AndroidViewModel(applicatio
      * marker.
      */
     fun chooseLanguage(code: String) {
+        // v1.1.42 (item 6): write the "chosen" flag SYNCHRONOUSLY,
+        // before applying the locale (the activity recreates) — the
+        // picker must never reappear after this pick, whatever happens
+        // next.
+        MmkvManager.encodeSettings(Vpn5gConstants.KEY_LANGUAGE_CHOSEN, true)
         setLanguage(code)
         _uiState.update { it.copy(showLanguagePicker = false) }
         runStartupSync()
@@ -999,6 +1053,22 @@ class Vpn5gHomeViewModel(application: Application) : AndroidViewModel(applicatio
             Vpn5gConstants.KEY_ANNOUNCEMENT_DISMISSED
         )
 
+        // v1.1.42 (item 4): seed from the MMKV cross-process stamps
+        // BEFORE the first composition — a live tunnel from before the
+        // app was closed must never first paint as OFF. The daemon
+        // reply / 2 s timeout (refreshDaemonState) corrects this within
+        // 2 s; the seed only ever moves IDLE → CREATING_TUNNEL.
+        if (Vpn5gDaemonHeartbeat.isCoreAliveFresh() ||
+            Vpn5gDaemonHeartbeat.isHeartbeatFresh()
+        ) {
+            _uiState.update {
+                it.copy(
+                    isRunning = true,
+                    connectState = Vpn5gConnectState.CREATING_TUNNEL,
+                )
+            }
+        }
+
         // v1.1.15 (anti-tamper H3 + speeds root-cause fix): BEFORE any
         // premium state is published, verify our own signing
         // certificate on a background thread; then turn the core stats
@@ -1026,13 +1096,18 @@ class Vpn5gHomeViewModel(application: Application) : AndroidViewModel(applicatio
             // list is never empty on entry. v1.1.15: with a cached list
             // the home opens fast and the refresh runs in the
             // background instead of blocking entry.
-            // v1.1.41 (item 11a): first launch asks the language
-            // FIRST — the app opens only after the user picks. The
-            // choice is remembered in PREF_LANGUAGE, so this runs
-            // once; the pick calls chooseLanguage, which starts the
-            // sync.
-            if (Vpn5gLanguagePicker.isFirstLaunch(
-                    MmkvManager.decodeSettingsString(AppConfig.PREF_LANGUAGE)
+            // v1.1.41 (item 11a) + v1.1.42 (item 6): first launch asks the
+            // language FIRST — the app opens only after the user picks.
+            // The choice is remembered in the dedicated
+            // KEY_LANGUAGE_CHOSEN flag, so this runs once; the pick
+            // calls chooseLanguage, which starts the sync. PREF_LANGUAGE
+            // is NOT the marker: AppLocaleManager's migration pre-writes
+            // it to "fa" on a fresh install, so it can never be missing
+            // at this point.
+            if (Vpn5gLanguagePicker.shouldShowPicker(
+                    MmkvManager.decodeSettingsBool(
+                        Vpn5gConstants.KEY_LANGUAGE_CHOSEN, false
+                    )
                 )
             ) {
                 _uiState.update { it.copy(showLanguagePicker = true) }
@@ -1184,7 +1259,13 @@ class Vpn5gHomeViewModel(application: Application) : AndroidViewModel(applicatio
                         Vpn5gSync.loadGroupedServers(forceFreeTier = tamperDetected)
                     }.getOrElse { emptyList() }
                     if (countries.isNotEmpty()) {
-                        _uiState.update { it.copy(countries = countries) }
+                        _uiState.update {
+                            it.copy(
+                                countries = Vpn5gCountryGroups.mergeEnrichment(
+                                    it.countries, countries
+                                )
+                            )
+                        }
                         refreshSelection()
                     }
                 }
@@ -1345,6 +1426,18 @@ class Vpn5gHomeViewModel(application: Application) : AndroidViewModel(applicatio
                                 sessionConsumedBytes = sessionBytes,
                             )
                         }
+                    }
+                    // v1.1.42 (item 3): throttled server sync of the
+                    // counter — at least 50 MB since the last report,
+                    // or 5 min while the tunnel runs. Best-effort; the
+                    // disconnect report is the reliable one.
+                    if (state.isRunning &&
+                        (consumed - lastUsageReportBytes >=
+                            Vpn5gConstants.USAGE_REPORT_MIN_BYTES_DELTA ||
+                            System.currentTimeMillis() - lastUsageReportMs >=
+                            Vpn5gConstants.USAGE_REPORT_MIN_INTERVAL_MS)
+                    ) {
+                        reportUsageNow()
                     }
                     // v1.1.33: the connecting video belongs to the
                     // first manual activation only — disarm as soon
@@ -1717,9 +1810,22 @@ class Vpn5gHomeViewModel(application: Application) : AndroidViewModel(applicatio
                     },
                 )
             }
-            val quickCountries = runCatching {
+            var quickCountries = runCatching {
                 Vpn5gSync.loadGroupedServers(forceFreeTier = tamperDetected)
             }.getOrElse { emptyList() }
+            if (quickCountries.isEmpty()) {
+                // v1.1.42 (item 1): the seed was skipped above because
+                // the stored list looked non-empty, or the fetch was
+                // cancelled by the deadline before it stored anything.
+                // Import the bundled snapshot now and reload once more;
+                // the fatal screen shows only when storage is REALLY
+                // empty after this second attempt.
+                if (Vpn5gSync.loadBundledFallback(getApplication()) > 0) {
+                    quickCountries = runCatching {
+                        Vpn5gSync.loadGroupedServers(forceFreeTier = tamperDetected)
+                    }.getOrElse { emptyList() }
+                }
+            }
             _uiState.update {
                 it.copy(
                     countries = quickCountries,
@@ -2055,7 +2161,12 @@ class Vpn5gHomeViewModel(application: Application) : AndroidViewModel(applicatio
                         ads = cached.ads,
                         profileLinks = cached.profile_links.orEmpty(),
                         menuItems = cached.menu_items.orEmpty(),
-                        countries = countries,
+                        // v1.1.42 (item 2): never wipe enrichment on
+                        // reload — a fresh row with a blank code keeps
+                        // the old row's code/flag/name.
+                        countries = Vpn5gCountryGroups.mergeEnrichment(
+                            it.countries, countries
+                        ),
                         userSubscription = subscription,
                         // v1.1.15 (anti-tamper, H3): a tampered build never
                         // publishes a premium tier from the cache.
@@ -2115,8 +2226,18 @@ class Vpn5gHomeViewModel(application: Application) : AndroidViewModel(applicatio
                                 )
                             }.getOrElse { emptyList() }
                             if (probed.isNotEmpty()) {
-                                _uiState.update { it.copy(countries = probed) }
+                                _uiState.update {
+                                    it.copy(
+                                        countries = Vpn5gCountryGroups.mergeEnrichment(
+                                            it.countries, probed
+                                        )
+                                    )
+                                }
                                 refreshSelection()
+                                // v1.1.42 (item 2): the reload above
+                                // replaced the list — re-enrich it so
+                                // GeoIP-only codes come back too.
+                                enrichCountries()
                             }
                         }
                     }
@@ -2149,8 +2270,18 @@ class Vpn5gHomeViewModel(application: Application) : AndroidViewModel(applicatio
                                 )
                             }.getOrElse { emptyList() }
                             if (reloaded.isNotEmpty()) {
-                                _uiState.update { it.copy(countries = reloaded) }
+                                _uiState.update {
+                                    it.copy(
+                                        countries = Vpn5gCountryGroups.mergeEnrichment(
+                                            it.countries, reloaded
+                                        )
+                                    )
+                                }
                                 refreshSelection()
+                                // v1.1.42 (item 2): the reload above
+                                // replaced the list — re-enrich it so
+                                // GeoIP-only codes come back too.
+                                enrichCountries()
                             }
                         }
                     }
@@ -2208,7 +2339,10 @@ class Vpn5gHomeViewModel(application: Application) : AndroidViewModel(applicatio
                     isGift = false,
                     giftRemainingHours = 0L,
                     volumeConsumedBytes = Vpn5gVolumeStore.consumedBytes(),
-                    countries = countries,
+                    // v1.1.42 (item 2): never wipe enrichment on reload.
+                    countries = Vpn5gCountryGroups.mergeEnrichment(
+                        it.countries, countries
+                    ),
                     remainingMillis = Vpn5gTimer.remainingMillis(),
                 )
             }
@@ -2256,7 +2390,13 @@ class Vpn5gHomeViewModel(application: Application) : AndroidViewModel(applicatio
             if (subscriber != wasSubscriber || gift != wasGift) {
                 val countries = runCatching { Vpn5gSync.loadGroupedServers(forceFreeTier = tamperDetected) }
                     .getOrElse { emptyList() }
-                _uiState.update { it.copy(countries = countries) }
+                _uiState.update {
+                    it.copy(
+                        countries = Vpn5gCountryGroups.mergeEnrichment(
+                            it.countries, countries
+                        )
+                    )
+                }
                 refreshSelection()
             }
         }
@@ -2675,6 +2815,22 @@ class Vpn5gHomeViewModel(application: Application) : AndroidViewModel(applicatio
             withContext(Dispatchers.IO) {
                 baselineIp = Vpn5gTunnelCheck.publicIpDirect()
             }
+            // v1.1.42 (item 5): disconnect completion is a precondition
+            // for the next connect — a start landing while the old core
+            // is still stopping is refused daemon-side and wedges the
+            // chain in CONNECTING for the full 60 s. Bounded: a normal
+            // stop lands in ~1 s, the disconnect timeout fires at 5 s.
+            // On timeout the chain proceeds anyway (fails visibly via
+            // the 60 s start deadline, never wedges silently).
+            if (withTimeoutOrNull(Vpn5gAutoConnect.STOP_COMPLETION_WAIT_MS) {
+                    stopCompleted.await()
+                } == null
+            ) {
+                LogUtil.w(
+                    AppConfig.TAG,
+                    "Vpn5gHomeViewModel: connect started without stop completion",
+                )
+            }
             _connectEvent.emit(guid)
             // Safety net (service guide: a broadcast send is not proof the
             // daemon is running): if the service has not reported running
@@ -2697,6 +2853,10 @@ class Vpn5gHomeViewModel(application: Application) : AndroidViewModel(applicatio
                         errorMessage = app.getString(R.string.vpn5g_start_failed),
                     )
                 }
+                // v1.1.42 (item 5): a failed chain must not leave
+                // failover suppressed — a restart racing the failure
+                // would otherwise never fail over.
+                suppressAutoFailover = false
             }
             } catch (e: Exception) {
                 // Cancellation is not a failure — a new tap cancels
@@ -2712,6 +2872,9 @@ class Vpn5gHomeViewModel(application: Application) : AndroidViewModel(applicatio
                             .getString(R.string.vpn5g_connect_failed),
                     )
                 }
+                // v1.1.42 (item 5): a failed chain must not leave
+                // failover suppressed (see SERVICE_FAILED above).
+                suppressAutoFailover = false
             }
         }
     }
@@ -2951,6 +3114,9 @@ class Vpn5gHomeViewModel(application: Application) : AndroidViewModel(applicatio
     /** Manual disconnect from the power button: never auto-fail over. */
     fun userDisconnect() {
         userStopRequested = true
+        // v1.1.42 (item 5): a fresh stop starts here — the next connect
+        // must wait for THIS stop to complete (see stopCompleted).
+        stopCompleted = CompletableDeferred()
         // v1.1.25: no startup auto-connect exists, so a manual
         // disconnect is never followed by an auto re-connect.
         connectChainJob?.cancel()
@@ -3025,8 +3191,35 @@ class Vpn5gHomeViewModel(application: Application) : AndroidViewModel(applicatio
                     !_uiState.value.isRunning
                 ) {
                     _uiState.update { it.copy(connectState = Vpn5gConnectState.IDLE) }
+                    // v1.1.42 (item 5): the stop is over as far as the
+                    // UI knows — unblock the next connect and unstick
+                    // the failover suppress flag.
+                    stopCompleted.complete(Unit)
+                    suppressAutoFailover = false
                 }
             }
+        }
+        // v1.1.42 (item 3): report the final counter for this session —
+        // fire-and-forget, best-effort; a failed report changes nothing.
+        reportUsageNow()
+    }
+
+    /**
+     * Reports the local usage counter to Supabase (v1.1.42, item 3):
+     * fire-and-forget, best-effort. The markers move on ATTEMPT, not
+     * success: a failed report backs off (5 min / 50 MB) instead of
+     * retrying every ticker tick. The disconnect report is the reliable
+     * one and never reads these markers. No-ops when signed out or when
+     * no grant is metered (free tier).
+     */
+    private fun reportUsageNow() {
+        val session = Vpn5gAuthService.currentSession() ?: return
+        val grantKey = Vpn5gVolumeStore.grantKey() ?: return
+        val usedBytes = Vpn5gVolumeStore.consumedBytes()
+        lastUsageReportBytes = usedBytes
+        lastUsageReportMs = System.currentTimeMillis()
+        viewModelScope.launch(Dispatchers.IO) {
+            Vpn5gUsageSync.reportUsage(session, grantKey, usedBytes)
         }
     }
 
@@ -3940,6 +4133,21 @@ class Vpn5gHomeViewModel(application: Application) : AndroidViewModel(applicatio
                     )
                 }
             }
+            // v1.1.42 (item 4): fresh-launch / resume resync — no chain
+            // is in flight (state IDLE) but the daemon is up. Never leave
+            // the switch OFF under a live tunnel: traffic-fresh means the
+            // tunnel REALLY works → CONNECTED at once; otherwise
+            // CREATING_TUNNEL so the verification below runs for it.
+            if (chainState == Vpn5gConnectState.IDLE) {
+                _uiState.update {
+                    it.copy(
+                        connectState = resyncConnectState(
+                            chainState,
+                            Vpn5gDaemonHeartbeat.isTrafficFresh(),
+                        ),
+                    )
+                }
+            }
             // Verify the tunnel carries traffic (once per session; the job
             // survives failover restarts so attempts stay bounded). Only
             // while a tunnel is actually being created — never on a plain
@@ -4050,6 +4258,9 @@ class Vpn5gHomeViewModel(application: Application) : AndroidViewModel(applicatio
                 }
             }
             tunnelFailedStop = false
+            // v1.1.42 (item 5): the stop landed — the next connect may
+            // start now.
+            stopCompleted.complete(Unit)
         }
         _uiState.update {
             it.copy(
@@ -4202,7 +4413,13 @@ class Vpn5gHomeViewModel(application: Application) : AndroidViewModel(applicatio
                 }
                 if (!isActive || userStopRequested || suppressAutoFailover) return@launch
                 val countries = Vpn5gSync.loadGroupedServers(forceFreeTier = tamperDetected)
-                _uiState.update { it.copy(countries = countries) }
+                _uiState.update {
+                    it.copy(
+                        countries = Vpn5gCountryGroups.mergeEnrichment(
+                            it.countries, countries
+                        )
+                    )
+                }
                 if (!isActive || userStopRequested || suppressAutoFailover) return@launch
                 attemptAutoFailover()
             }
@@ -4486,7 +4703,14 @@ class Vpn5gHomeViewModel(application: Application) : AndroidViewModel(applicatio
                                     )
                                 }
                                 _uiState.update {
-                                    it.copy(countries = Vpn5gSync.loadGroupedServers(forceFreeTier = tamperDetected))
+                                    it.copy(
+                                        countries = Vpn5gCountryGroups.mergeEnrichment(
+                                            it.countries,
+                                            Vpn5gSync.loadGroupedServers(
+                                                forceFreeTier = tamperDetected
+                                            ),
+                                        )
+                                    )
                                 }
                                 next = nextBestServer(
                                     excluding = triedGuids,
@@ -4578,7 +4802,14 @@ class Vpn5gHomeViewModel(application: Application) : AndroidViewModel(applicatio
                                     )
                                 }
                                 _uiState.update {
-                                    it.copy(countries = Vpn5gSync.loadGroupedServers(forceFreeTier = tamperDetected))
+                                    it.copy(
+                                        countries = Vpn5gCountryGroups.mergeEnrichment(
+                                            it.countries,
+                                            Vpn5gSync.loadGroupedServers(
+                                                forceFreeTier = tamperDetected
+                                            ),
+                                        )
+                                    )
                                 }
                                 following = nextBestServer(
                                     excluding = triedGuids,
@@ -4797,6 +5028,9 @@ class Vpn5gMainActivity : HelperBaseComponentActivity() {
 
     private var pendingGuid: String? = null
 
+    /** Last toggle tap, monotonic ms (v1.1.42, item 5): toggle debounce. */
+    private var lastToggleMs: Long = 0L
+
     /**
      * Connect action waiting for the interstitial to finish (v1.1.15):
      * set by [requestUserConnect] when the forced ad shows; run only
@@ -4970,6 +5204,17 @@ class Vpn5gMainActivity : HelperBaseComponentActivity() {
         // internet check; the Activity performs the permission-aware start.
         LaunchedEffect(Unit) {
             viewModel.connectEvent.collect { guid ->
+                // v1.1.42 (item 5): an emit from before a manual
+                // disconnect must never land after it — the disconnect
+                // wins over any in-flight connect. The exact mirror of
+                // the 1.1.41 failover guard above.
+                if (!Vpn5gConnectionPersistence.isPersistentConnection()) {
+                    LogUtil.i(
+                        AppConfig.TAG,
+                        "Vpn5gMainActivity: connect event dropped — no persistent session",
+                    )
+                    return@collect
+                }
                 runCatching { requestServiceStart(guid) }
                     .onFailure {
                         LogUtil.e(AppConfig.TAG, "Vpn5gMainActivity: connect start failed", it)
@@ -5093,6 +5338,19 @@ class Vpn5gMainActivity : HelperBaseComponentActivity() {
                 },
             )
             return
+        }
+
+        // App announcement (v1.1.42, item 7): a centered overlay over ALL
+        // content — the old inline card sat at the bottom of the home
+        // list. The dialog shows until dismissed (same dismiss wiring
+        // as the card); the forced interstitial above still wins when
+        // it is showing, so the ad contract is untouched.
+        uiState.announcement?.let { announcement ->
+            Vpn5gAnnouncementDialog(
+                announcement = announcement,
+                onDismiss = { viewModel.dismissAnnouncement() },
+                onOpenUrl = { url -> Utils.openUri(this@Vpn5gMainActivity, url) },
+            )
         }
 
         // Hamburger drawer (v1.1.21, Lantern): the drawer holds the
@@ -5335,7 +5593,6 @@ class Vpn5gMainActivity : HelperBaseComponentActivity() {
                             onConsumeAutoFailoverNotice = { viewModel.consumeAutoFailoverNotice() },
                             onUpdateDownload = { viewModel.startUpdateDownload() },
                             onDismissUpdate = { viewModel.dismissUpdate() },
-                            onDismissAnnouncement = { viewModel.dismissAnnouncement() },
                             onDismissStartupNotice = { viewModel.dismissStartupNotice() },
                             onStartupNoticeShown = { viewModel.markStartupNoticeShown() },
                             onNextStartupNotice = { viewModel.advanceStartupNotice() },
@@ -5755,7 +6012,17 @@ class Vpn5gMainActivity : HelperBaseComponentActivity() {
     }
 
     private fun toggleConnect() {
+        // v1.1.42 (item 5): debounce + in-progress guard. A tap within
+        // 750 ms of the previous tap is ignored (ON, quickly OFF, then
+        // ON again wedged the connection), and a tap while a disconnect
+        // is still in flight is ignored too — the stop must complete
+        // before the next connect (see stopCompleted); re-issuing the
+        // disconnect would only restart the race.
+        val nowMs = SystemClock.uptimeMillis()
+        if (!Vpn5gAutoConnect.toggleDebounceElapsed(lastToggleMs, nowMs)) return
+        lastToggleMs = nowMs
         val state = viewModel.uiState.value
+        if (state.connectState == Vpn5gConnectState.DISCONNECTING) return
         // v1.1.23: a tap while the chain is testing/connecting (daemon
         // not started yet, isRunning still false) must CANCEL the
         // chain, not restart it. Before this, only a running daemon
@@ -6194,7 +6461,6 @@ fun Vpn5gHomeScreen(
     onConsumeAutoFailoverNotice: () -> Unit,
     onUpdateDownload: () -> Unit,
     onDismissUpdate: () -> Unit,
-    onDismissAnnouncement: () -> Unit,
     /** Startup notice (v1.1.21): dismiss for the current session only. */
     onDismissStartupNotice: () -> Unit = {},
     /** Startup notice (v1.1.22): the notice was displayed — persist
@@ -6834,19 +7100,6 @@ fun Vpn5gHomeScreen(
                 }
             }
 
-            // Admin-published app announcement (v1.1.5): a dismissible
-            // card under the notice; nothing is shown when there is no
-            // live announcement.
-            state.announcement?.let { announcement ->
-                item {
-                    Vpn5gAnnouncementCard(
-                        announcement = announcement,
-                        onDismiss = onDismissAnnouncement,
-                        onOpenUrl = onOpenUrl,
-                    )
-                }
-            }
-
             // Crash report from an earlier run (v1.1.16): the app died
             // with the "this app has a bug" dialog and left a short
             // report behind. The user can share it with support or
@@ -7071,26 +7324,45 @@ private fun Vpn5gStartupNoticeCard(
     }
 }
 
+/**
+ * App announcement as a centered overlay (v1.1.42, item 7): the
+ * announcement used to sit as an inline card at the bottom of the home
+ * list; Aref's order moves it to a modal over ALL content, closed with
+ * the X or «بستن». The text + image are ONE focusable node that opens
+ * the optional link (same semantics as the old card); dismiss persists
+ * via [onDismiss] exactly as before. Text uses the dialog theme colors
+ * (like the bell dialog), so it reads in light and dark themes.
+ */
 @Composable
-private fun Vpn5gAnnouncementCard(
+private fun Vpn5gAnnouncementDialog(
     announcement: AnnouncementRemote,
     onDismiss: () -> Unit,
     onOpenUrl: (String) -> Unit,
 ) {
     var showImage by remember { mutableStateOf(!announcement.image_url.isNullOrBlank()) }
-    // v1.1.15: glass card; the text + image are ONE focusable node that
-    // opens the optional link (F), while dismiss stays a separate action.
     val link = announcement.link_url
-    Vpn5gGlassCard(modifier = Modifier.fillMaxWidth()) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Column(
-                modifier = Modifier
-                    .weight(1f)
-                    .then(
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        text = {
+            Column(modifier = Modifier.fillMaxWidth()) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.End,
+                ) {
+                    IconButton(
+                        onClick = onDismiss,
+                        modifier = Modifier.semantics {
+                            contentDescription = stringResource(R.string.vpn5g_close)
+                        },
+                    ) {
+                        Vpn5gCloseIcon(
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            size = 22.dp,
+                        )
+                    }
+                }
+                Column(
+                    modifier = Modifier.then(
                         if (!link.isNullOrBlank()) {
                             Modifier
                                 .semantics(mergeDescendants = true) {}
@@ -7101,35 +7373,33 @@ private fun Vpn5gAnnouncementCard(
                             Modifier
                         }
                     ),
-            ) {
-                Text(
-                    text = announcement.text.orEmpty(),
-                    color = Vpn5gOnDark,
-                    fontSize = 14.sp,
-                )
-                if (showImage) {
-                    Spacer(Modifier.height(8.dp))
-                    AsyncImage(
-                        model = announcement.image_url.orEmpty(),
-                        contentDescription = null,
-                        contentScale = ContentScale.Crop,
-                        onError = { showImage = false },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(180.dp)
-                            .clip(RoundedCornerShape(8.dp)),
+                ) {
+                    Text(
+                        text = announcement.text.orEmpty(),
+                        fontSize = 14.sp,
                     )
+                    if (showImage) {
+                        Spacer(Modifier.height(8.dp))
+                        AsyncImage(
+                            model = announcement.image_url.orEmpty(),
+                            contentDescription = null,
+                            contentScale = ContentScale.Crop,
+                            onError = { showImage = false },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(180.dp)
+                                .clip(RoundedCornerShape(8.dp)),
+                        )
+                    }
                 }
             }
+        },
+        confirmButton = {
             TextButton(onClick = onDismiss) {
-                Text(
-                    text = stringResource(R.string.vpn5g_close),
-                    color = Vpn5gOnDarkMuted,
-                    fontSize = 13.sp,
-                )
+                Text(text = stringResource(R.string.vpn5g_close))
             }
-        }
-    }
+        },
+    )
 }
 
 /**

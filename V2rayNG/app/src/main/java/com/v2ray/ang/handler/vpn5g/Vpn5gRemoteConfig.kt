@@ -121,6 +121,13 @@ object Vpn5gRemoteConfig {
                 obj.get(key)?.takeIf { it.isJsonPrimitive }?.asBoolean
             fun int(obj: com.google.gson.JsonObject, key: String): Int? =
                 obj.get(key)?.takeIf { it.isJsonPrimitive }?.asInt
+            fun windows(obj: com.google.gson.JsonObject, key: String): List<List<Int>>? {
+                val array = obj.get(key)?.takeIf { it.isJsonArray }?.asJsonArray
+                    ?: return null
+                return array.mapNotNull { element ->
+                    runCatching { element.asJsonArray.map { it.asInt } }.getOrNull()
+                }.takeIf { it.isNotEmpty() }
+            }
 
             val userAds = entries.map { entry ->
                 UserAdRemote(
@@ -134,6 +141,13 @@ object Vpn5gRemoteConfig {
                     // bot only publishes approved ads here), so an
                     // entry counts as approved unless it says false.
                     approved = bool(entry, "approved") ?: true,
+                    // v1.1.42 (side fix): the caps ARE the purchased
+                    // amounts — dropping them here made isUserAdDue
+                    // see max=null = unlimited, so a flat-array gift
+                    // ad (e.g. gift-332984, 3 views) never stopped.
+                    max_impressions = int(entry, "max_impressions"),
+                    impressions_per_day = int(entry, "impressions_per_day"),
+                    hour_windows = windows(entry, "hour_windows"),
                 )
             }
             val firstEnabled = entries.firstOrNull { bool(it, "enabled") == true }

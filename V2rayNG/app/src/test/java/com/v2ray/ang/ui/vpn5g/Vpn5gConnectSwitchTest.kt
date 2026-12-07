@@ -71,4 +71,35 @@ class Vpn5gConnectSwitchTest {
         }
         assertEquals(11, Vpn5gConnectState.values().size)
     }
+
+    @Test
+    fun test_resync_from_idle_with_fresh_traffic_is_connected() {
+        // v1.1.42 (item 4): relaunch under a live tunnel must show ON.
+        assertEquals(
+            Vpn5gConnectState.CONNECTED,
+            resyncConnectState(Vpn5gConnectState.IDLE, trafficFresh = true),
+        )
+    }
+
+    @Test
+    fun test_resync_from_idle_without_traffic_verifies() {
+        assertEquals(
+            Vpn5gConnectState.CREATING_TUNNEL,
+            resyncConnectState(Vpn5gConnectState.IDLE, trafficFresh = false),
+        )
+    }
+
+    @Test
+    fun test_resync_leaves_chain_states_alone() {
+        // A chain in flight is the existing guard's job, not the resync's.
+        for (state in listOf(
+            Vpn5gConnectState.CONNECTING,
+            Vpn5gConnectState.CONNECTED,
+            Vpn5gConnectState.DISCONNECTING,
+            Vpn5gConnectState.RETRYING,
+        )) {
+            assertEquals(state, resyncConnectState(state, trafficFresh = true))
+            assertEquals(state, resyncConnectState(state, trafficFresh = false))
+        }
+    }
 }

@@ -129,4 +129,38 @@ object Vpn5gCountryGroups {
             .sortedByDescending { it.servers.size }
             .take(MAX_COUNTRIES)
     }
+
+    /**
+     * Enrichment-preserving reload merge (v1.1.42, item 2): enrichment is
+     * UI-only — a reload must never wipe the country code/flag/Persian name
+     * a previous enrichment pass already resolved. When the fresh row is
+     * blank, the old row's values survive (same GUID identity); a fresh
+     * non-blank code always wins; servers new to the fresh list pass
+     * through unchanged; servers gone from the fresh list are dropped
+     * (the reload is the authority on membership). Pure, JVM-tested.
+     */
+    fun mergeEnrichment(
+        old: List<Vpn5gCountryUi>,
+        fresh: List<Vpn5gCountryUi>,
+    ): List<Vpn5gCountryUi> {
+        if (old.isEmpty()) return fresh
+        val oldByGuid = old.flatMap { it.servers }.associateBy { it.guid }
+        if (oldByGuid.isEmpty()) return fresh
+        return fresh.map { section ->
+            section.copy(
+                servers = section.servers.map { server ->
+                    val previous = oldByGuid[server.guid]
+                    if (previous == null || server.countryCode.isNotBlank()) {
+                        server
+                    } else {
+                        server.copy(
+                            flag = previous.flag,
+                            countryNameFa = previous.countryNameFa,
+                            countryCode = previous.countryCode,
+                        )
+                    }
+                }
+            )
+        }
+    }
 }

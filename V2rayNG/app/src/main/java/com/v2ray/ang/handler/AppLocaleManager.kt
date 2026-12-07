@@ -69,7 +69,13 @@ object AppLocaleManager {
     private fun initializeCompat(context: Context) {
         val storedLocales = LocaleManagerCompat.getApplicationLocales(context)
         if (storedLocales.isEmpty) {
-            val legacyLanguage = storedLanguage()
+            // v1.1.42 (item 6): only a STORED preference is applied —
+            // the defaulted language (storedLanguage() → PERSIAN when
+            // missing) must never be persisted, or the first-launch
+            // picker gate (which reads "was anything chosen") can never
+            // fire. A fresh install leaves AppCompat locales untouched
+            // until the user picks.
+            val legacyLanguage = storedLanguageOrNull() ?: return
             if (legacyLanguage != Language.AUTO) {
                 AppCompatDelegate.setApplicationLocales(legacyLanguage.toLocaleList())
             }
@@ -88,7 +94,20 @@ object AppLocaleManager {
         MmkvManager.decodeSettingsString(AppConfig.PREF_LANGUAGE) ?: Language.PERSIAN.code
     )
 
+    /**
+     * Stored language, or null when no preference was ever written
+     * (v1.1.42, item 6): unlike [storedLanguage], this never defaults —
+     * the migration must be able to tell "missing" from "chosen".
+     */
+    private fun storedLanguageOrNull(): Language? =
+        MmkvManager.decodeSettingsString(AppConfig.PREF_LANGUAGE)
+            ?.let { Language.fromCode(it) }
+
     private fun syncLegacyPreference(languageTag: String?) {
+        // v1.1.42 (item 6): a missing framework/AppCompat locale means
+        // "no user setting" — syncing it would persist "auto" and
+        // destroy the first-launch picker's "nothing chosen" signal.
+        if (languageTag.isNullOrBlank()) return
         persistLegacyPreference(Language.fromLanguageTag(languageTag))
     }
 
@@ -114,7 +133,10 @@ object AppLocaleManager {
                 return
             }
 
-            val legacyLanguage = storedLanguage()
+            // v1.1.42 (item 6): only a STORED preference is applied —
+            // the defaulted language must never reach the framework
+            // record, or completeMigration below would persist it.
+            val legacyLanguage = storedLanguageOrNull() ?: return
             if (legacyLanguage != Language.AUTO) {
                 // Make application and service contexts correct even before the first activity.
                 localeManager.applicationLocales = android.os.LocaleList(
@@ -126,16 +148,23 @@ object AppLocaleManager {
         fun completeMigration(context: Context) {
             val localeManager = context.getSystemService(LocaleManager::class.java)
             if (!MmkvManager.decodeSettingsBool(AppConfig.PREF_APP_LOCALE_MIGRATED, false)) {
-                val frameworkLanguage = Language.fromLanguageTag(
-                    localeManager.applicationLocales.get(0)?.toLanguageTag()
-                )
+                val frameworkTag = localeManager.applicationLocales.get(0)?.toLanguageTag()
+                val frameworkLanguage = Language.fromLanguageTag(frameworkTag)
+                val stored = MmkvManager.decodeSettingsString(AppConfig.PREF_LANGUAGE)
                 val language = frameworkLanguage.takeUnless { it == Language.AUTO }
+                    ?: stored?.let { Language.fromCode(it) }
                     ?: storedLanguage()
 
                 // Android's migration guidance requires this one-time AppCompat handoff after
                 // Activity.onCreate(), including on Android 13 and newer.
                 AppCompatDelegate.setApplicationLocales(language.toLocaleList())
-                persistLegacyPreference(language)
+                // v1.1.42 (item 6): persist only when a real choice
+                // exists — a stored preference or a non-AUTO framework
+                // locale. Persisting the defaulted fallback would
+                // destroy the first-launch picker's signal.
+                if (stored != null || frameworkLanguage != Language.AUTO) {
+                    persistLegacyPreference(language)
+                }
                 MmkvManager.encodeSettings(AppConfig.PREF_APP_LOCALE_MIGRATED, true)
                 return
             }

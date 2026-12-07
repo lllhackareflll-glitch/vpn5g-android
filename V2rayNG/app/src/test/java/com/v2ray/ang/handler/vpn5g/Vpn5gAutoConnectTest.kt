@@ -787,4 +787,13 @@ class Vpn5gAutoConnectTest {
             )
         )
     }
+
+    @Test
+    fun test_toggle_debounce() {
+        // v1.1.42 (item 5): taps inside 750 ms are ignored.
+        assertFalse(Vpn5gAutoConnect.toggleDebounceElapsed(1000L, 1000L))
+        assertFalse(Vpn5gAutoConnect.toggleDebounceElapsed(1000L, 1749L))
+        assertTrue(Vpn5gAutoConnect.toggleDebounceElapsed(1000L, 1750L))
+        assertTrue(Vpn5gAutoConnect.toggleDebounceElapsed(0L, 10_000L))
+    }
 }

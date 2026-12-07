@@ -89,6 +89,21 @@ object Vpn5gAds {
     fun announcementImpressionId(dismissKey: String): String = "announcement:$dismissKey"
 
     /**
+     * Update announcements reach EVERYONE (v1.1.42, item 8, Aref's order):
+     * free users AND subscribers. The bot publishes them with an `update-`
+     * id prefix (e.g. `update-1.1.42`); the premium daily cap must never
+     * hide them and showing one must not consume the premium slot either.
+     * Pure, JVM-tested.
+     */
+    const val UPDATE_ANNOUNCEMENT_ID_PREFIX = "update-"
+
+    /** True when [announcement] is an app-update announcement (id prefix `update-`). */
+    fun isUpdateAnnouncement(announcement: AnnouncementRemote?): Boolean {
+        val id = announcement?.id?.trim().orEmpty()
+        return id.startsWith(UPDATE_ANNOUNCEMENT_ID_PREFIX)
+    }
+
+    /**
      * Whether a forced interstitial is due on the NEXT connect.
      * [completedSessions] counts sessions STARTED so far in this app
      * session, so the upcoming connect is number completedSessions + 1.
