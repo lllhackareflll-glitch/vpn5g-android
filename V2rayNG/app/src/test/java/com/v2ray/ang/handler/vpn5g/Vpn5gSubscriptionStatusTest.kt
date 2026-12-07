@@ -294,9 +294,15 @@ class Vpn5gSubscriptionStatusTest {
             setOf("g1", "g2", "g3", "g4", "g5"),
             Vpn5gSync.freeGuidsFor(servers, subscriber = true),
         )
-        // The FREE tier is unchanged: TCP-only servers are never free.
+        // v1.1.43 (item 1a, Aref's order): the FREE tier tops up
+        // from TCP-pinged live servers too — g4 (10 ms, TCP-only)
+        // FILLS, so the free list is {g1, g2, g3, g4}. g5 (0 ms,
+        // never probed) does NOT fill: only a probe response
+        // counts as "active". The v1.1.7 "TCP-only servers are
+        // never free" rule is deliberately relaxed for the free
+        // tier; tunnel verification + failover guard a dead pick.
         assertEquals(
-            setOf("g1", "g2", "g3"),
+            setOf("g1", "g2", "g3", "g4"),
             Vpn5gSync.freeGuidsFor(servers, subscriber = false),
         )
         // Free tier with a cap of 2: only the 2 fastest real-pinged

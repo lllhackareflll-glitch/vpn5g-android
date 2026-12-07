@@ -57,10 +57,33 @@ class Vpn5gLockRefreshTest {
     }
 
     @Test
-    fun test_free_tier_never_fills() {
+    fun test_free_tier_fills_from_tcp() {
+        // v1.1.43 (item 1a, Aref's order): the free tier tops up
+        // from TCP-pinged live servers — 1 real-pinged + 10
+        // TCP-pinged = 11 free servers (real first, then the fill
+        // fastest first). The v1.1.7 "TCP-only servers are never
+        // free" rule is deliberately relaxed for the free tier.
         val servers = listOf(server("v1", 40L, true)) +
             (1..10).map { server("t$it", it * 10L, false) }
-        assertEquals(setOf("v1"), Vpn5gSync.freeGuidsFor(servers, Vpn5gTier.FREE))
+        assertEquals(
+            (listOf("v1") + (1..10).map { "t$it" }).toSet(),
+            Vpn5gSync.freeGuidsFor(servers, Vpn5gTier.FREE),
+        )
+        // Fastest first: with a cap of 3 the fill starts at the
+        // fastest TCP-pinged server (t1, 10 ms).
+        assertEquals(
+            setOf("v1", "t1", "t2"),
+            Vpn5gSync.selectFreeGuids(servers, count = 3),
+        )
+        // Failed (-1) and never-probed (0) servers are never
+        // filled in for the FREE tier.
+        val withDead = servers + listOf(
+            server("dead", -1L, false),
+            server("zero", 0L, false),
+        )
+        val guids = Vpn5gSync.freeGuidsFor(withDead, Vpn5gTier.FREE)
+        assertEquals(11, guids.size)
+        assertTrue("dead" !in guids && "zero" !in guids)
     }
 
     @Test
