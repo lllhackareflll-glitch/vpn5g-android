@@ -707,6 +707,18 @@ class Vpn5gHomeViewModel(application: Application) : AndroidViewModel(applicatio
      */
     private var completedSessions = 0
 
+    /**
+     * Startup gift ad (v1.1.43, item 6): the gift ad shows FIRST
+     * after an app start, once per launch. [startupAdShown] marks
+     * that the launch's one startup ad was already presented (even
+     * when closed early — an incomplete view records nothing, so
+     * the ad may be due again on the NEXT launch). [startupAdActive]
+     * is true only while that ad is on screen, so its completion
+     * never touches the 30-minute timer-ad due flag.
+     */
+    private var startupAdShown = false
+    private var startupAdActive = false
+
     /** Local ad-impression ledger (v1.1.15): ad id -> counters, persisted. */
     private var adImpressions: Vpn5gAds.AdImpressionStore = Vpn5gAds.AdImpressionStore()
 
@@ -1656,6 +1668,11 @@ class Vpn5gHomeViewModel(application: Application) : AndroidViewModel(applicatio
                     _uiState.update {
                         it.copy(startupProgress = 1f, startupDone = true)
                     }
+                    // v1.1.43 (item 6): the home just appeared — the
+                    // gift ad goes FIRST, once per launch, before any
+                    // connect ad. The cached config (with ads) is
+                    // already in state; the ad never delays the home.
+                    prepareStartupAd()
                     break
                 }
                 publishGatedStartupProgress()
@@ -4038,6 +4055,49 @@ class Vpn5gHomeViewModel(application: Application) : AndroidViewModel(applicatio
     }
 
     /**
+     * Puts the gift ad on screen FIRST after an app start (v1.1.43,
+     * item 6, Aref's order «اینم اولین تبلیغ بعد هر استارت زدن باشه ،
+     * در حد ۵ ثانیه»): the first due user ad at a fixed 5 seconds,
+     * once per app launch, free users only. Called when the home
+     * first appears (startupDone). Returns false when nothing
+     * applies — the startup slot stays empty and the admin
+     * interstitial never shows on startup. Never touches the
+     * 30-minute timer-ad due flag: a startup view neither consumes
+     * nor clears it. The Activity runs no pending action after this
+     * ad — there is no connect to run.
+     */
+    fun prepareStartupAd(): Boolean {
+        if (startupAdShown) return false
+        val state = _uiState.value
+        // Free users only (same gating as the forced interstitial):
+        // subscribers and the gift tier never get the startup ad.
+        if (state.isSubscriber || state.isGift) return false
+        val ad = pickStartupAd() ?: return false
+        startupAdShown = true
+        startupAdActive = true
+        _uiState.update { it.copy(interstitialAd = ad) }
+        return true
+    }
+
+    /** Picks the startup gift ad, or null when no user ad is due. */
+    private fun pickStartupAd(): Vpn5gAds.InterstitialAdUi? {
+        val ads = _uiState.value.ads ?: return null
+        val hour = java.util.Calendar.getInstance()
+            .get(java.util.Calendar.HOUR_OF_DAY)
+        // v1.1.36: a code redeemed on this device never advertises
+        // itself again — the gift ad stops for its own buyer.
+        val redeemed = Vpn5gPromoCodes.redeemedLocally()
+            .map { it.code }
+            .toSet()
+        return Vpn5gAds.pickStartupAd(
+            ads,
+            adImpressions.entries,
+            hour,
+            redeemedCodes = redeemed,
+        )
+    }
+
+    /**
      * The ad was FULLY viewed (v1.1.15): record the impression locally
      * (so the caps are enforced) and verify the view server-side,
      * best-effort. If the ad server is off, the local countdown
@@ -4052,7 +4112,14 @@ class Vpn5gHomeViewModel(application: Application) : AndroidViewModel(applicatio
         val today = java.time.LocalDate.now().toString()
         adImpressions = Vpn5gAds.recordImpression(adImpressions, ad.id, today)
         saveAdImpressions()
-        Vpn5gTimer.clearTimerAdDue()
+        // v1.1.43 (item 6): a completed STARTUP gift view never
+        // touches the 30-minute timer-ad due flag — it neither
+        // consumes nor clears it. A connect ad still settles the
+        // flag (item 1b).
+        if (!startupAdActive) {
+            Vpn5gTimer.clearTimerAdDue()
+        }
+        startupAdActive = false
         _uiState.update { it.copy(interstitialAd = null) }
         val email = _uiState.value.signedInEmail
         viewModelScope.launch(Dispatchers.IO) {
@@ -4065,9 +4132,13 @@ class Vpn5gHomeViewModel(application: Application) : AndroidViewModel(applicatio
      * the connection must NOT start. The Activity drops the pending
      * connect action. v1.1.43 (item 1b): the timer-expiry due flag
      * is deliberately NOT cleared here — the ad was not fully
-     * viewed, so the next connect attempt shows it again.
+     * viewed, so the next connect attempt shows it again. v1.1.43
+     * (item 6): an early-closed STARTUP ad just closes — no tunnel
+     * is involved at startup — and it does not show again this
+     * launch ([startupAdShown] was set at prepare time).
      */
     fun cancelInterstitialAd() {
+        startupAdActive = false
         _uiState.update { it.copy(interstitialAd = null) }
     }
 

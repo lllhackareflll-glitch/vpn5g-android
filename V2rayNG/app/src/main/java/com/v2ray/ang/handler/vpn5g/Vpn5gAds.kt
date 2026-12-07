@@ -38,6 +38,15 @@ object Vpn5gAds {
     const val RECONNECT_MIN_DURATION_SECONDS = 5
     const val RECONNECT_MAX_DURATION_SECONDS = 15
 
+    /**
+     * Fixed duration of the startup gift ad (v1.1.43, item 6,
+     * Aref's order «اینم اولین تبلیغ بعد هر استارت زدن باشه ، در حد
+     * ۵ ثانیه»): the first ad after every app start runs about
+     * 5 seconds — a fixed value, never the shared interstitial
+     * duration.
+     */
+    const val STARTUP_AD_DURATION_SECONDS = 5
+
     /** Duration when the config enables the interstitial but sets none. */
     const val DEFAULT_DURATION_SECONDS = 10
 
@@ -325,6 +334,45 @@ object Vpn5gAds {
             }
         }
         return null
+    }
+
+    /**
+     * Which ad to show FIRST after an app start (v1.1.43, item 6,
+     * Aref's order «اینم اولین تبلیغ بعد هر استارت زدن باشه ، در حد
+     * ۵ ثانیه»): the first due user-submitted ad (e.g. the gift ad),
+     * at a fixed 5 seconds — never the shared interstitial duration.
+     * Null when no user ad is due (capped, redeemed, unapproved,
+     * outside its hour windows, over its per-day cap): the startup
+     * slot then stays empty and nothing replaces the ad. The admin
+     * interstitial is NEVER picked here — it stays connect-only.
+     * The caller gates to free users and to once per launch.
+     */
+    fun pickStartupAd(
+        ads: AdsRemote?,
+        impressionsById: Map<String, AdImpressions>,
+        hour: Int,
+        today: String = java.time.LocalDate.now().toString(),
+        redeemedCodes: Set<String> = emptySet(),
+    ): InterstitialAdUi? {
+        val userAd = ads?.user_ads
+            ?.filter {
+                isUserAdDue(
+                    it,
+                    impressionsById[it.id.orEmpty()] ?: AdImpressions(),
+                    hour,
+                    today,
+                    redeemedCodes,
+                )
+            }
+            ?.firstOrNull() ?: return null
+        return InterstitialAdUi(
+            id = userAd.id?.takeIf { it.isNotBlank() } ?: "user-ad",
+            text = userAd.text,
+            imageUrl = userAd.image_url,
+            linkUrl = userAd.link_url,
+            durationSeconds = STARTUP_AD_DURATION_SECONDS,
+            isUserAd = true,
+        )
     }
 
     /**

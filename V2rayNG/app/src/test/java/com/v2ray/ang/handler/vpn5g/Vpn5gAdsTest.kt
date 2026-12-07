@@ -342,6 +342,126 @@ class Vpn5gAdsTest {
         assertEquals("admin-interstitial", noId?.id)
     }
 
+    // -- Startup gift ad (v1.1.43, item 6) --------------------------------
+    // The first ad after every app start is the first due user ad
+    // (e.g. the gift ad), at a fixed 5 seconds. The admin
+    // interstitial NEVER shows on startup — it stays connect-only.
+
+    @Test
+    fun test_pick_startup_ad_is_first_due_user_ad_at_5_seconds() {
+        val picked = Vpn5gAds.pickStartupAd(
+            ads(userAds = listOf(userAd())),
+            emptyMap(),
+            10,
+        )
+        assertTrue(picked?.isUserAd == true)
+        assertEquals("ad-user-1", picked?.id)
+        // Fixed 5 s — the shared interstitial duration (10 s here)
+        // does not apply to the startup ad.
+        assertEquals(5, picked?.durationSeconds)
+        assertEquals(Vpn5gAds.STARTUP_AD_DURATION_SECONDS, picked?.durationSeconds)
+        // Even a 30 s interstitial duration stays 5 s on startup.
+        val long = Vpn5gAds.pickStartupAd(
+            ads(interstitial(duration = 30), userAds = listOf(userAd())),
+            emptyMap(),
+            10,
+        )
+        assertEquals(5, long?.durationSeconds)
+    }
+
+    @Test
+    fun test_pick_startup_ad_picks_first_due_user_ad() {
+        val picked = Vpn5gAds.pickStartupAd(
+            ads(userAds = listOf(userAd(id = "ad-a"), userAd(id = "ad-b"))),
+            emptyMap(),
+            10,
+        )
+        assertEquals("ad-a", picked?.id)
+        // The first is capped -> the second one shows.
+        val second = Vpn5gAds.pickStartupAd(
+            ads(userAds = listOf(userAd(id = "ad-a", max = 1), userAd(id = "ad-b"))),
+            mapOf("ad-a" to Vpn5gAds.AdImpressions(total = 1)),
+            10,
+        )
+        assertEquals("ad-b", second?.id)
+    }
+
+    @Test
+    fun test_pick_startup_ad_never_falls_back_to_admin_ad() {
+        // Admin interstitial enabled, but no user ads at all.
+        assertNull(Vpn5gAds.pickStartupAd(ads(), emptyMap(), 10))
+        // User ad capped out -> null, NOT the admin interstitial.
+        assertNull(
+            Vpn5gAds.pickStartupAd(
+                ads(userAds = listOf(userAd(max = 1))),
+                mapOf("ad-user-1" to Vpn5gAds.AdImpressions(total = 1)),
+                10,
+            )
+        )
+        // No config at all.
+        assertNull(Vpn5gAds.pickStartupAd(null, emptyMap(), 10))
+    }
+
+    @Test
+    fun test_pick_startup_ad_null_when_user_ad_not_due() {
+        // Not approved.
+        assertNull(
+            Vpn5gAds.pickStartupAd(
+                ads(userAds = listOf(userAd(approved = false))),
+                emptyMap(),
+                10,
+            )
+        )
+        // Not enabled.
+        assertNull(
+            Vpn5gAds.pickStartupAd(
+                ads(userAds = listOf(userAd(enabled = false))),
+                emptyMap(),
+                10,
+            )
+        )
+        // Total cap reached (3 completed views for the gift ad).
+        assertNull(
+            Vpn5gAds.pickStartupAd(
+                ads(userAds = listOf(userAd(id = "gift-332984", max = 3))),
+                mapOf("gift-332984" to Vpn5gAds.AdImpressions(total = 3)),
+                10,
+            )
+        )
+        // Per-day cap reached.
+        assertNull(
+            Vpn5gAds.pickStartupAd(
+                ads(userAds = listOf(userAd(perDay = 1))),
+                mapOf(
+                    "ad-user-1" to Vpn5gAds.AdImpressions(
+                        total = 1,
+                        day = java.time.LocalDate.now().toString(),
+                        today = 1,
+                    )
+                ),
+                10,
+            )
+        )
+        // Outside its hour windows.
+        assertNull(
+            Vpn5gAds.pickStartupAd(
+                ads(userAds = listOf(userAd(windows = listOf(listOf(9, 12))))),
+                emptyMap(),
+                15,
+            )
+        )
+        // Redeemed on this device: the gift ad never advertises
+        // itself to its own buyer.
+        assertNull(
+            Vpn5gAds.pickStartupAd(
+                ads(userAds = listOf(userAd(id = "gift-332984"))),
+                emptyMap(),
+                10,
+                redeemedCodes = setOf("332984"),
+            )
+        )
+    }
+
     // -- Redeemed-ad skip (v1.1.36) -------------------------------------------
 
     @Test
