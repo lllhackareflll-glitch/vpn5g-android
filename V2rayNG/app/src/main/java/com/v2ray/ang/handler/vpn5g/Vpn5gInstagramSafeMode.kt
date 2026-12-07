@@ -48,6 +48,21 @@ object Vpn5gInstagramSafeMode {
         return normalizeCode(countryCode).ifBlank { null }
     }
 
+    /**
+     * The active pin for a subscriber, or null otherwise (v1.1.43,
+     * item 7): Instagram Safe Mode is subscription-only — a free
+     * or gift-only user never gets a pin, even when the mode was
+     * left ON in storage before this update. A stored ON value is
+     * harmless because every pin-application site goes through
+     * this helper or [loadPinnedCountry]. Pure.
+     */
+    fun pinnedCountryForSubscriber(
+        enabled: Boolean,
+        countryCode: String?,
+        isSubscriber: Boolean,
+    ): String? =
+        if (!isSubscriber) null else pinnedCountry(enabled, countryCode)
+
     /** True when [serverCountryCode] passes the [pinned] filter. Pure. */
     fun matchesPinned(serverCountryCode: String?, pinned: String?): Boolean =
         pinned == null || normalizeCode(serverCountryCode) == pinned
@@ -105,9 +120,19 @@ object Vpn5gInstagramSafeMode {
     fun loadCountryCode(): String =
         normalizeCode(MmkvManager.decodeSettingsString(KEY_COUNTRY))
 
-    /** The pin both processes enforce right now (null = no filter). */
+    /**
+     * The pin both processes enforce right now (null = no filter).
+     * v1.1.43, item 7: subscription-only — the daemon reads the
+     * cached subscription, so a stored ON value is harmless for a
+     * free user there too (the UI process gates on its live
+     * subscriber state instead, via [pinnedCountryForSubscriber]).
+     */
     fun loadPinnedCountry(): String? =
-        pinnedCountry(loadEnabled(), loadCountryCode())
+        pinnedCountryForSubscriber(
+            loadEnabled(),
+            loadCountryCode(),
+            Vpn5gSubscriptionStatus.cachedIsSubscriber(),
+        )
 
     /** Persists toggle + country together. */
     fun save(enabled: Boolean, countryCode: String) {

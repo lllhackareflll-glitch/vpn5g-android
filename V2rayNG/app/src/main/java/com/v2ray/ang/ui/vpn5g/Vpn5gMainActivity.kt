@@ -869,10 +869,16 @@ class Vpn5gHomeViewModel(application: Application) : AndroidViewModel(applicatio
         _uiState.update { it.copy(directFirst = on) }
     }
 
-    /** The active Instagram Safe Mode pin, or null when off (v1.1.34). */
+    /**
+     * The active Instagram Safe Mode pin, or null when off (v1.1.34).
+     * v1.1.43, item 7: subscription-only — a stored ON value is
+     * harmless for a free user because every pick goes through here.
+     */
     private fun igPinnedCountry(): String? =
-        Vpn5gInstagramSafeMode.pinnedCountry(
-            _uiState.value.igSafeEnabled, _uiState.value.igSafeCountryCode,
+        Vpn5gInstagramSafeMode.pinnedCountryForSubscriber(
+            _uiState.value.igSafeEnabled,
+            _uiState.value.igSafeCountryCode,
+            _uiState.value.isSubscriber,
         )
 
     /** Display label (flag + Persian name) for a pinned country code. */
@@ -896,6 +902,11 @@ class Vpn5gHomeViewModel(application: Application) : AndroidViewModel(applicatio
      * every automatic pick from now on.
      */
     fun setInstagramSafeMode(enabled: Boolean) {
+        // v1.1.43 (item 7): Safe Mode is subscription-only — a free
+        // or gift-only user can never turn it on. Turning it off is
+        // always allowed. The stored value is left as-is; the
+        // pin-application gate makes it harmless.
+        if (enabled && !_uiState.value.isSubscriber) return
         var country = _uiState.value.igSafeCountryCode
         if (enabled && country.isBlank()) {
             country = Vpn5gInstagramSafeMode.defaultCountryCode(
@@ -6627,8 +6638,12 @@ fun Vpn5gHomeScreen(
     // actually pick (null pin = mode off, unchanged).
     val bestServer = Vpn5gAutoConnect.pickBestServer(
         state.countries,
-        pinnedCountry = Vpn5gInstagramSafeMode.pinnedCountry(
-            state.igSafeEnabled, state.igSafeCountryCode,
+        // v1.1.43 (item 7): the pin applies for subscribers only —
+        // a stored ON value is harmless for a free user.
+        pinnedCountry = Vpn5gInstagramSafeMode.pinnedCountryForSubscriber(
+            state.igSafeEnabled,
+            state.igSafeCountryCode,
+            state.isSubscriber,
         ),
     )
     // Split tunnel is live only under Smart routing with direct-first
@@ -6917,13 +6932,21 @@ fun Vpn5gHomeScreen(
                         // removed) — here on the home card directly
                         // under split-tunneling, same state, same
                         // callbacks, same country picker when enabled.
+                        // v1.1.43 (item 7): subscription-only — a free
+                        // or gift-only user sees the row locked (gold
+                        // lock, tap opens Premium) and no picker.
                         Vpn5gDrawerToggleRow(
                             title = stringResource(R.string.vpn5g_ig_safe_title),
-                            subtitle = stringResource(R.string.vpn5g_ig_safe_body),
+                            subtitle = stringResource(
+                                if (state.isSubscriber) R.string.vpn5g_ig_safe_body
+                                else R.string.vpn5g_needs_subscription
+                            ),
                             checked = state.igSafeEnabled,
                             onToggle = onSetInstagramSafeMode,
+                            locked = !state.isSubscriber,
+                            onLockedTap = onOpenPremium,
                         ) { Vpn5gGlobeIcon(color = Vpn5gTeal, size = 22.dp) }
-                        if (state.igSafeEnabled) {
+                        if (state.isSubscriber && state.igSafeEnabled) {
                             Spacer(Modifier.height(12.dp))
                             Text(
                                 text = stringResource(R.string.vpn5g_ig_safe_country),

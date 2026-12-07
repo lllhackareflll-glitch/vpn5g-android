@@ -493,8 +493,11 @@ fun Vpn5gDrawerContent(
  * item 4): the row is the ONE activation node (toggleable,
  * Role.Switch) and the Switch itself is display-only, so TalkBack,
  * touch, Enter, Space and D-pad all toggle the same way — the same
- * pattern as the dialog RadioButtons above. Shared by the drawer
- * and the home card (v1.1.37).
+ * pattern as the dialog RadioButtons above. Used only by the home
+ * card now (v1.1.43, item 5: the drawer copy is removed).
+ * v1.1.43 (item 7): [locked] shows a gold lock instead of the
+ * switch and the tap opens the subscribe flow ([onLockedTap]) —
+ * the row stays one activation node (Role.Button).
  */
 @Composable
 fun Vpn5gDrawerToggleRow(
@@ -503,16 +506,26 @@ fun Vpn5gDrawerToggleRow(
     checked: Boolean,
     onToggle: (Boolean) -> Unit,
     leading: @Composable () -> Unit,
+    locked: Boolean = false,
+    onLockedTap: () -> Unit = {},
 ) {
     Row(
         verticalAlignment = Alignment.CenterVertically,
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(12.dp))
-            .toggleable(
-                value = checked,
-                onValueChange = { onToggle(!checked) },
-                role = Role.Switch,
+            .then(
+                if (locked) {
+                    Modifier.clickable(role = Role.Button, onClickLabel = title) {
+                        onLockedTap()
+                    }
+                } else {
+                    Modifier.toggleable(
+                        value = checked,
+                        onValueChange = { onToggle(!checked) },
+                        role = Role.Switch,
+                    )
+                }
             )
             .padding(vertical = 8.dp),
     ) {
@@ -543,19 +556,27 @@ fun Vpn5gDrawerToggleRow(
                 overflow = TextOverflow.Ellipsis,
             )
         }
-        Switch(
-            checked = checked,
-            onCheckedChange = null,
-            // Display-only: the Row above is the single activation node, so
-            // the Switch must not become a second TalkBack focus target.
-            modifier = Modifier.clearAndSetSemantics {},
-            colors = SwitchDefaults.colors(
-                checkedThumbColor = Color.White,
-                checkedTrackColor = Vpn5gGreen,
-                uncheckedThumbColor = Color.White,
-                uncheckedTrackColor = Vpn5gOnDarkMuted,
-            ),
-        )
+        if (locked) {
+            // Gold lock, same as the SPECIAL-tab locked country
+            // headers (Vpn5gServerSelectScreen): no text, the icon
+            // is the lock. The row's click label names the row for
+            // TalkBack; the subtitle says it needs a subscription.
+            Vpn5gLockIcon(color = Vpn5gGold, size = 24.dp)
+        } else {
+            Switch(
+                checked = checked,
+                onCheckedChange = null,
+                // Display-only: the Row above is the single activation node, so
+                // the Switch must not become a second TalkBack focus target.
+                modifier = Modifier.clearAndSetSemantics {},
+                colors = SwitchDefaults.colors(
+                    checkedThumbColor = Color.White,
+                    checkedTrackColor = Vpn5gGreen,
+                    uncheckedThumbColor = Color.White,
+                    uncheckedTrackColor = Vpn5gOnDarkMuted,
+                ),
+            )
+        }
     }
 }
 

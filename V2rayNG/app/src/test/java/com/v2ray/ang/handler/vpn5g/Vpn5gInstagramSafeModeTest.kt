@@ -57,6 +57,35 @@ class Vpn5gInstagramSafeModeTest {
         assertEquals("US", Vpn5gInstagramSafeMode.pinnedCountry(true, " US "))
     }
 
+    // -- Subscriber gate (v1.1.43, item 7) ----------------------------------
+
+    @Test
+    fun test_pinned_country_for_subscriber() {
+        // Subscriber, mode on, country chosen: the pin applies.
+        assertEquals(
+            "DE",
+            Vpn5gInstagramSafeMode.pinnedCountryForSubscriber(true, "de", true),
+        )
+        assertEquals(
+            "US",
+            Vpn5gInstagramSafeMode.pinnedCountryForSubscriber(true, " US ", true),
+        )
+        // Subscriber, mode off or no country: still no pin.
+        assertNull(Vpn5gInstagramSafeMode.pinnedCountryForSubscriber(false, "DE", true))
+        assertNull(Vpn5gInstagramSafeMode.pinnedCountryForSubscriber(true, "", true))
+        assertNull(Vpn5gInstagramSafeMode.pinnedCountryForSubscriber(true, null, true))
+    }
+
+    @Test
+    fun test_pinned_country_for_subscriber_null_for_free_and_gift() {
+        // A free user — or a gift-only user, which is also
+        // isSubscriber = false — never gets a pin, even when the
+        // mode was left ON in storage before this update.
+        assertNull(Vpn5gInstagramSafeMode.pinnedCountryForSubscriber(true, "DE", false))
+        assertNull(Vpn5gInstagramSafeMode.pinnedCountryForSubscriber(true, "US", false))
+        assertNull(Vpn5gInstagramSafeMode.pinnedCountryForSubscriber(false, "DE", false))
+    }
+
     @Test
     fun test_matches_pinned() {
         // Null pin matches everything (mode off = pre-1.1.34).
