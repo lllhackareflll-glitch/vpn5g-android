@@ -6943,9 +6943,10 @@ fun Vpn5gHomeScreen(
                             ),
                             checked = state.igSafeEnabled,
                             onToggle = onSetInstagramSafeMode,
+                            leading = { Vpn5gGlobeIcon(color = Vpn5gTeal, size = 22.dp) },
                             locked = !state.isSubscriber,
                             onLockedTap = onOpenPremium,
-                        ) { Vpn5gGlobeIcon(color = Vpn5gTeal, size = 22.dp) }
+                        )
                         if (state.isSubscriber && state.igSafeEnabled) {
                             Spacer(Modifier.height(12.dp))
                             Text(
