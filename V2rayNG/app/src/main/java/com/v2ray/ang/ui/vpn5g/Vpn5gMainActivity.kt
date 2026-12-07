@@ -7341,6 +7341,9 @@ private fun Vpn5gAnnouncementDialog(
 ) {
     var showImage by remember { mutableStateOf(!announcement.image_url.isNullOrBlank()) }
     val link = announcement.link_url
+    // Read once in composable scope: stringResource() is @Composable and
+    // cannot be called inside the Modifier.semantics {} lambda below.
+    val closeLabel = stringResource(R.string.vpn5g_close)
     AlertDialog(
         onDismissRequest = onDismiss,
         text = {
@@ -7352,7 +7355,7 @@ private fun Vpn5gAnnouncementDialog(
                     IconButton(
                         onClick = onDismiss,
                         modifier = Modifier.semantics {
-                            contentDescription = stringResource(R.string.vpn5g_close)
+                            contentDescription = closeLabel
                         },
                     ) {
                         Vpn5gCloseIcon(

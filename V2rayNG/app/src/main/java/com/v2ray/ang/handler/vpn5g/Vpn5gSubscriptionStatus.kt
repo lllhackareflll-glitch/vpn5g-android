@@ -527,21 +527,28 @@ object Vpn5gSubscriptionStatus {
                 // subscription_gb_used_mb); a failed fetch changes
                 // nothing, and ensureGrant still seeds from this
                 // field when the grant changes.
-                val grantKey = Vpn5gVolume.grantKeyFor(capped)
-                if (grantKey != null) {
-                    val serverBytes = runCatching {
-                        Vpn5gUsageSync.fetchUsage(session, grantKey)
-                    }.getOrNull()
-                    val merged = Vpn5gUsageSync.mergeUsageBytes(
-                        capped.volumeUsedServerBytes, serverBytes
-                    )
-                    if (merged != capped.volumeUsedServerBytes) {
-                        capped.copy(volumeUsedServerBytes = merged)
+                if (capped == null) {
+                    // withVolumeCap returns null when the row carries
+                    // no subscription — the null candidate flows into
+                    // the merge below exactly as before this change.
+                    null
+                } else {
+                    val grantKey = Vpn5gVolume.grantKeyFor(capped)
+                    if (grantKey != null) {
+                        val serverBytes = runCatching {
+                            Vpn5gUsageSync.fetchUsage(session, grantKey)
+                        }.getOrNull()
+                        val merged = Vpn5gUsageSync.mergeUsageBytes(
+                            capped.volumeUsedServerBytes, serverBytes
+                        )
+                        if (merged != capped.volumeUsedServerBytes) {
+                            capped.copy(volumeUsedServerBytes = merged)
+                        } else {
+                            capped
+                        }
                     } else {
                         capped
                     }
-                } else {
-                    capped
                 }
             }
             FetchResult.NoRow -> {
