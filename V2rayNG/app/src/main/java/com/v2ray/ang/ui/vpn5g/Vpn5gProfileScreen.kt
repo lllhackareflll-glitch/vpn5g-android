@@ -63,6 +63,8 @@ fun Vpn5gProfileScreen(
     onBack: () -> Unit,
     onOpenAuth: () -> Unit,
     onSignOut: () -> Unit,
+    /** Copies the device ID (v1.1.44): (text, toast). */
+    onCopyDeviceId: (String, String) -> Unit = { _, _ -> },
     onOpenUrl: (String) -> Unit,
     /** Opens the per-app bypass screen (v1.1.14). */
     onOpenPerAppBypass: () -> Unit,
@@ -131,6 +133,42 @@ fun Vpn5gProfileScreen(
                         color = Vpn5gOnDark,
                         fontSize = 15.sp,
                     )
+                    // v1.1.44: this install's device fingerprint,
+                    // shown so the owner can report it for
+                    // single-device binding. Signed-in branch only;
+                    // the ID is per-install, not per-account.
+                    val deviceId = state.deviceId
+                    if (!deviceId.isNullOrBlank()) {
+                        Spacer(Modifier.height(12.dp))
+                        Text(
+                            text = stringResource(R.string.vpn5g_device_id),
+                            color = Vpn5gOnDarkMuted,
+                            fontSize = 13.sp,
+                        )
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Text(
+                                text = deviceId,
+                                color = Vpn5gOnDark,
+                                fontSize = 13.sp,
+                                modifier = Modifier.weight(1f),
+                            )
+                            TextButton(onClick = {
+                                onCopyDeviceId(
+                                    deviceId,
+                                    stringResource(R.string.vpn5g_device_id_copied),
+                                )
+                            }) {
+                                Text(
+                                    text = stringResource(R.string.vpn5g_copy),
+                                    color = Vpn5gTealLight,
+                                    fontSize = 13.sp,
+                                )
+                            }
+                        }
+                    }
                     Spacer(Modifier.height(8.dp))
                     TextButton(onClick = onSignOut, modifier = Modifier.fillMaxWidth()) {
                         Text(

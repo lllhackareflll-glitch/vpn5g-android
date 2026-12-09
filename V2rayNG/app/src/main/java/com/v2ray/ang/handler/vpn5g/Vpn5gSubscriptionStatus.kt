@@ -69,6 +69,19 @@ object Vpn5gSubscriptionStatus {
          * bytes, never this number.
          */
         val volumeUsedServerBytes: Long? = null,
+        /**
+         * Device-binding verdict from `get_subscription_status` v3
+         * (v1.1.44): whether this device may use the account
+         * (`device_ok`), the server's status string (`ok | unbound |
+         * bound_to_other_device | seats_full | exempt`) and the seat
+         * count (`seats`). Null = the server did not answer them (v2
+         * answer, or the row read) — never an invented verdict.
+         * Persisted in the MMKV JSON caches, so an older cache
+         * without the fields reads as null.
+         */
+        val deviceOk: Boolean? = null,
+        val deviceStatus: String? = null,
+        val seats: Int? = null,
     )
 
     /**
@@ -580,6 +593,26 @@ object Vpn5gSubscriptionStatus {
         } ?: Vpn5gAuthService.ServerSubscriptionResult.Unavailable
         val serverSub = (serverResult as? Vpn5gAuthService.ServerSubscriptionResult.Found)
             ?.subscription?.let { withVolumeCap(it) }
+        // v1.1.44 (device binding): the server says this email is
+        // bound to another device — the session ends here. Only the
+        // two explicit statuses count (see
+        // [Vpn5gAuthService.isDeviceBoundElsewhere]): a bare
+        // device_ok=false with no status (no registrations row) is
+        // NOT "bound elsewhere" and never signs anyone out, and a
+        // missing verdict (v2 answer, offline) never signs out
+        // either. The ViewModel surfaces the flag as a dialog.
+        val serverDeviceStatus = serverSub?.deviceStatus
+        if (Vpn5gAuthService.isDeviceBoundElsewhere(serverDeviceStatus)) {
+            Vpn5gAuthService.signOut()
+            Vpn5gAuthService.markDeviceBoundElsewhere()
+            return null
+        }
+        // First login binds: the seat is still free — claim it now
+        // (best effort; the call is a no-op once bound, and a 404
+        // while the binding SQL is not deployed).
+        if (Vpn5gAuthService.shouldBindDevice(serverDeviceStatus)) {
+            runCatching { Vpn5gAuthService.bindDevice(session.email.orEmpty()) }
+        }
         val trustedRedeemed = if (
             shouldDropRedeemedOnServerNone(
                 serverIsNone =

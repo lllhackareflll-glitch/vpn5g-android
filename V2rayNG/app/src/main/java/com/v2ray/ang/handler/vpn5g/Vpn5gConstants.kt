@@ -687,6 +687,23 @@ object Vpn5gConstants {
      */
     const val KEY_TIMER_AD_DUE = "vpn5g_timer_ad_due"
 
+    /**
+     * This install's device fingerprint (v1.1.44, single-device
+     * binding): a random UUID generated once on first run, never
+     * ANDROID_ID (it changes on factory reset) and never MAC/serial
+     * (privacy). Sent with every auth/subscription call as p_device
+     * (type "phone") so the server can bind one email to one device;
+     * shown on the Me screen so the owner can report it.
+     */
+    const val KEY_DEVICE_ID = "vpn5g_device_id"
+
+    /**
+     * Set when the server says this email is bound to another device
+     * (v1.1.44): the subscription refresh signed the session out and
+     * the UI must show why once. Read-and-cleared by the ViewModel.
+     */
+    const val KEY_DEVICE_BOUND_ELSEWHERE = "vpn5g_device_bound_elsewhere"
+
     /** Schemes accepted as single-config deep links. */
     val CONFIG_SCHEMES = setOf("vmess", "vless", "trojan", "ss")
 

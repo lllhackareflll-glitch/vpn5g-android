@@ -145,6 +145,11 @@
     <string name="vpn5g_promo_redeemed_expiry">Active until %1$s</string>
     <string name="vpn5g_promo_expired">This code has expired.</string>
     <string name="vpn5g_promo_not_yours">This code was issued for a different account</string>
+    <string name="vpn5g_device_id">Device ID</string>
+    <string name="vpn5g_device_id_copied">Device ID copied</string>
+    <string name="vpn5g_device_bound_elsewhere">This email is active on another device</string>
+    <string name="vpn5g_promo_device_mismatch">This email is active on another device</string>
+    <string name="vpn5g_copy">Copy</string>
     <string name="vpn5g_promo_not_signed_in">To activate a code, sign in with your email first</string>
     <string name="vpn5g_persistent_reconnect_failed">The persistent connection could not be established; connect again</string>
     <string name="vpn5g_startup_updating">Updating servers</string>

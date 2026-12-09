@@ -1,6 +1,7 @@
 package com.v2ray.ang.handler.vpn5g
 
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNotNull
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
@@ -523,5 +524,120 @@ class Vpn5gServerRpcTest {
             1799999999L,
             (result as Vpn5gAuthService.CodeServerResult.Validated).expiresAtEpochSeconds,
         )
+    }
+
+    // -- Device binding (v1.1.44) ------------------------------------
+    // The get_subscription_status v3 RPC answers device_ok /
+    // device_status / seats next to the subscription fields. The
+    // client must treat ONLY the two explicit statuses as "bound
+    // elsewhere" — a bare device_ok:false with no status is the v3
+    // answer for an email with NO registrations row, and must never
+    // sign anyone out.
+
+    @Test
+    fun test_parse_subscription_v3_device_fields_ok() {
+        val result = Vpn5gAuthService.parseServerSubscription(
+            """[{"status":"active","plan":"sub_1","expires_at":"$expiresIso","device_ok":true,"device_status":"ok","seats":2}]"""
+        )
+        assertTrue(result is Vpn5gAuthService.ServerSubscriptionResult.Found)
+        val found = result as Vpn5gAuthService.ServerSubscriptionResult.Found
+        assertEquals(true, found.subscription.deviceOk)
+        assertEquals("ok", found.subscription.deviceStatus)
+        assertEquals(2, found.subscription.seats)
+        assertFalse(Vpn5gAuthService.isDeviceBoundElsewhere(found.subscription.deviceStatus))
+        assertFalse(Vpn5gAuthService.shouldBindDevice(found.subscription.deviceStatus))
+    }
+
+    @Test
+    fun test_parse_subscription_v3_device_fields_unbound() {
+        val result = Vpn5gAuthService.parseServerSubscription(
+            """{"status":"active","plan":"sub_1","expires_at":"$expiresIso","device_ok":true,"device_status":"unbound","seats":2}"""
+        )
+        assertTrue(result is Vpn5gAuthService.ServerSubscriptionResult.Found)
+        val found = result as Vpn5gAuthService.ServerSubscriptionResult.Found
+        assertEquals("unbound", found.subscription.deviceStatus)
+        assertTrue(Vpn5gAuthService.shouldBindDevice(found.subscription.deviceStatus))
+        assertFalse(Vpn5gAuthService.isDeviceBoundElsewhere(found.subscription.deviceStatus))
+    }
+
+    @Test
+    fun test_parse_subscription_v3_bound_to_other_device() {
+        for (status in listOf("bound_to_other_device", "seats_full")) {
+            val result = Vpn5gAuthService.parseServerSubscription(
+                """{"status":"active","plan":"sub_1","expires_at":"$expiresIso","device_ok":false,"device_status":"$status","seats":2}"""
+            )
+            assertTrue(result is Vpn5gAuthService.ServerSubscriptionResult.Found, status)
+            val found = result as Vpn5gAuthService.ServerSubscriptionResult.Found
+            assertEquals(false, found.subscription.deviceOk, status)
+            assertTrue(Vpn5gAuthService.isDeviceBoundElsewhere(found.subscription.deviceStatus), status)
+            assertFalse(Vpn5gAuthService.shouldBindDevice(found.subscription.deviceStatus), status)
+        }
+    }
+
+    @Test
+    fun test_parse_subscription_v2_no_device_fields() {
+        val result = Vpn5gAuthService.parseServerSubscription(
+            """{"status":"active","plan":"sub_1","expires_at":"$expiresIso"}"""
+        )
+        assertTrue(result is Vpn5gAuthService.ServerSubscriptionResult.Found)
+        val found = result as Vpn5gAuthService.ServerSubscriptionResult.Found
+        assertNull(found.subscription.deviceOk)
+        assertNull(found.subscription.deviceStatus)
+        assertNull(found.subscription.seats)
+        assertFalse(Vpn5gAuthService.isDeviceBoundElsewhere(found.subscription.deviceStatus))
+        assertFalse(Vpn5gAuthService.shouldBindDevice(found.subscription.deviceStatus))
+    }
+
+    @Test
+    fun test_parse_subscription_none_row_device_ok_false_is_not_bound_elsewhere() {
+        // The v3 trap: for an email with NO registrations row the
+        // function answers device_ok=false with NO device_status.
+        // That must NOT count as "bound elsewhere".
+        val result = Vpn5gAuthService.parseServerSubscription(
+            """{"status":"none","device_ok":false}"""
+        )
+        assertTrue(result is Vpn5gAuthService.ServerSubscriptionResult.None)
+        assertFalse(Vpn5gAuthService.isDeviceBoundElsewhere(null))
+        assertFalse(Vpn5gAuthService.shouldBindDevice(null))
+    }
+
+    @Test
+    fun test_parse_code_rejected_device_mismatch_both_shapes() {
+        for (body in listOf(
+            """{"status":"device_mismatch"}""",
+            """{"ok":false,"reason":"device_mismatch"}""",
+        )) {
+            val result = Vpn5gAuthService.parseCodeServerResult(body)
+            assertTrue(result is Vpn5gAuthService.CodeServerResult.Rejected, body)
+            assertEquals(
+                "device_mismatch",
+                (result as Vpn5gAuthService.CodeServerResult.Rejected).status,
+                body,
+            )
+        }
+    }
+
+    @Test
+    fun test_parse_bind_device_result() {
+        assertEquals("ok", Vpn5gAuthService.parseBindDeviceResult("\"ok\""))
+        assertEquals("bound", Vpn5gAuthService.parseBindDeviceResult("  bound  "))
+        assertEquals(
+            "bound_to_other_device",
+            Vpn5gAuthService.parseBindDeviceResult("bound_to_other_device"),
+        )
+        assertEquals("seats_full", Vpn5gAuthService.parseBindDeviceResult("\"seats_full\""))
+        assertNull(Vpn5gAuthService.parseBindDeviceResult("garbage"))
+        assertNull(Vpn5gAuthService.parseBindDeviceResult(""))
+        assertNull(Vpn5gAuthService.parseBindDeviceResult("\"exempt\""))
+    }
+
+    @Test
+    fun test_should_bind_device_only_unbound() {
+        assertTrue(Vpn5gAuthService.shouldBindDevice("unbound"))
+        assertFalse(Vpn5gAuthService.shouldBindDevice("ok"))
+        assertFalse(Vpn5gAuthService.shouldBindDevice("bound"))
+        assertFalse(Vpn5gAuthService.shouldBindDevice("bound_to_other_device"))
+        assertFalse(Vpn5gAuthService.shouldBindDevice("seats_full"))
+        assertFalse(Vpn5gAuthService.shouldBindDevice(null))
     }
 }

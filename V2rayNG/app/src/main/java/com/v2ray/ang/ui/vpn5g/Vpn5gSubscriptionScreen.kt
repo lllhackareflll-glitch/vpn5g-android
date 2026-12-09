@@ -1509,6 +1509,17 @@ private fun Vpn5gCodeStatusBlock(
                 fontWeight = FontWeight.Bold,
             )
         }
+        // v1.1.44: the code belongs to an email bound to another
+        // device; the code was NOT burned server-side.
+        Vpn5gPromoStatus.DEVICE_MISMATCH -> {
+            Spacer(Modifier.height(8.dp))
+            Text(
+                text = stringResource(R.string.vpn5g_promo_device_mismatch),
+                color = Color(0xFFF87171),
+                fontSize = 14.sp,
+                fontWeight = FontWeight.Bold,
+            )
+        }
         Vpn5gPromoStatus.NOT_SIGNED_IN -> {
             Spacer(Modifier.height(8.dp))
             Text(

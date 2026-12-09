@@ -734,6 +734,11 @@
     <string name="vpn5g_promo_redeemed_expiry">تا %1$s فعال است</string>
     <string name="vpn5g_promo_expired">این کد منقضی شده است.</string>
     <string name="vpn5g_promo_not_yours">این کد برای حساب دیگری صادر شده است</string>
+    <string name="vpn5g_device_id">شناسه دستگاه</string>
+    <string name="vpn5g_device_id_copied">شناسه دستگاه کپی شد</string>
+    <string name="vpn5g_device_bound_elsewhere">این ایمیل روی دستگاه دیگری فعال است</string>
+    <string name="vpn5g_promo_device_mismatch">این ایمیل روی دستگاه دیگری فعال است</string>
+    <string name="vpn5g_copy">کپی</string>
     <string name="vpn5g_promo_not_signed_in">برای فعال کردن کد، اول با ایمیل وارد شوید</string>
     <string name="vpn5g_persistent_reconnect_failed">اتصال پایدار برقرار نشد؛ دوباره وصل شوید</string>
 

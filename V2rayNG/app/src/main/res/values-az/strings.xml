@@ -721,6 +721,11 @@
     <string name="vpn5g_promo_redeemed_expiry">%1$s tarixinədək aktivdir</string>
     <string name="vpn5g_promo_expired">Bu kodun müddəti bitib.</string>
     <string name="vpn5g_promo_not_yours">Bu kod başqa hesab üçün verilib</string>
+    <string name="vpn5g_device_id">Cihaz kimliyi</string>
+    <string name="vpn5g_device_id_copied">Cihaz kimliyi kopyalandı</string>
+    <string name="vpn5g_device_bound_elsewhere">Bu e-poçt başqa cihazda aktivdir</string>
+    <string name="vpn5g_promo_device_mismatch">Bu e-poçt başqa cihazda aktivdir</string>
+    <string name="vpn5g_copy">Kopyala</string>
     <string name="vpn5g_promo_not_signed_in">Kodu aktivləşdirmək üçün əvvəlcə e-poçt ilə daxil olun</string>
     <string name="vpn5g_persistent_reconnect_failed">Davamlı qoşulma qurula bilmədi; yenidən qoşulun</string>
     <string name="vpn5g_startup_updating">Serverlər yenilənir</string>

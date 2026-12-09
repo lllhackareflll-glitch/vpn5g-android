@@ -240,7 +240,7 @@ enum class Vpn5gServerTab { FREE, SPECIAL, SANCTIONED }
 /** Post-connect tunnel state. The UI must never show a false "connected". */
 enum class Vpn5gTunnelState { IDLE, VERIFYING, VERIFIED, FAILED, UNKNOWN, SWITCHING }
 
-enum class Vpn5gPromoStatus { IDLE, VALID, UNKNOWN_CODE, EXHAUSTED, ALREADY_REDEEMED, INVALID, REDEEMED, EXPIRED, NOT_YOURS, NOT_SIGNED_IN, WRONG_SECTION, INVALID_EMAIL, NO_REGISTRATION, SERVER_UNAVAILABLE, NOT_APPLIED }
+enum class Vpn5gPromoStatus { IDLE, VALID, UNKNOWN_CODE, EXHAUSTED, ALREADY_REDEEMED, INVALID, REDEEMED, EXPIRED, NOT_YOURS, NOT_SIGNED_IN, WRONG_SECTION, INVALID_EMAIL, NO_REGISTRATION, SERVER_UNAVAILABLE, NOT_APPLIED, DEVICE_MISMATCH }
 
 /** A remote show_message command (v1.1.26): shown once as a dialog. */
 data class Vpn5gRemoteMessageUi(
@@ -361,6 +361,12 @@ data class Vpn5gHomeUiState(
     val verifiedExitIp: String? = null,
     val verifiedExitFlag: String = "",
     val signedInEmail: String? = null,
+    /**
+     * This install's device fingerprint (v1.1.44): a per-install
+     * random UUID, shown on the Me screen so the owner can report
+     * it. Per-install, never cleared by sign-out.
+     */
+    val deviceId: String? = null,
     /** Live tunnel-only speeds, bytes/s (v1.1.14); 0 = no data yet / disconnected. */
     val downloadSpeedBps: Long = 0L,
     val uploadSpeedBps: Long = 0L,
@@ -1781,6 +1787,7 @@ class Vpn5gHomeViewModel(application: Application) : AndroidViewModel(applicatio
                     trialEnabled = cached.trial_enabled ?: false,
                     trialHours = Vpn5gRemoteCommands.clampTrialHours(cached.trial_hours),
                     signedInEmail = Vpn5gAuthService.currentSession()?.email,
+                    deviceId = Vpn5gAuthService.deviceId(),
                     userSubscription = effective,
                     isSubscriber = subscriber,
                     isGift = gift,
@@ -2175,6 +2182,9 @@ class Vpn5gHomeViewModel(application: Application) : AndroidViewModel(applicatio
                 val subscription = Vpn5gSubscriptionStatus.refresh(
                     Vpn5gAuthService.currentSession()
                 )
+                // v1.1.44: surface a device-binding sign-out, if the
+                // refresh just signed the session out.
+                applyDeviceBoundElsewhere()
                 val nowSeconds = System.currentTimeMillis() / 1000
                 val subscriber = Vpn5gSubscriptionStatus.isSubscriber(subscription, nowSeconds)
                 val gift = Vpn5gSubscriptionStatus.isGiftTier(subscription, nowSeconds)
@@ -2215,6 +2225,7 @@ class Vpn5gHomeViewModel(application: Application) : AndroidViewModel(applicatio
                         trialEnabled = cached.trial_enabled ?: false,
                         trialHours = Vpn5gRemoteCommands.clampTrialHours(cached.trial_hours),
                         signedInEmail = Vpn5gAuthService.currentSession()?.email,
+                        deviceId = Vpn5gAuthService.deviceId(),
                         startupError = if (finishStartup) {
                             countries.isEmpty()
                         } else {
@@ -2385,6 +2396,9 @@ class Vpn5gHomeViewModel(application: Application) : AndroidViewModel(applicatio
             val subscription = Vpn5gSubscriptionStatus.refresh(
                 Vpn5gAuthService.currentSession()
             )
+            // v1.1.44: surface a device-binding sign-out, if the
+            // refresh just signed the session out.
+            applyDeviceBoundElsewhere()
             val nowSeconds = System.currentTimeMillis() / 1000
             // v1.1.18 (Model B): the tier follows the volume state —
             // a capped grant that is used up is FREE here, and the
@@ -2399,6 +2413,7 @@ class Vpn5gHomeViewModel(application: Application) : AndroidViewModel(applicatio
             )
             _uiState.update {
                 it.copy(
+                    deviceId = Vpn5gAuthService.deviceId(),
                     userSubscription = subscription,
                     // v1.1.15 (anti-tamper, H3): a tampered build never
                     // publishes a premium tier from the cache.
@@ -2638,6 +2653,9 @@ class Vpn5gHomeViewModel(application: Application) : AndroidViewModel(applicatio
                         )
                     }
                 }
+                // v1.1.44: surface a device-binding sign-out, if the
+                // pre-connect re-check just signed the session out.
+                applyDeviceBoundElsewhere()
                 if (fresh != null) {
                     val nowSeconds = System.currentTimeMillis() / 1000
                     // v1.1.18 (Model B): volume-aware, like every other
@@ -3369,6 +3387,7 @@ class Vpn5gHomeViewModel(application: Application) : AndroidViewModel(applicatio
             _uiState.update {
                 it.copy(
                     signedInEmail = session?.email,
+                    deviceId = Vpn5gAuthService.deviceId(),
                     userSubscription = effective,
                     isSubscriber = if (tamperDetected) {
                         false
@@ -3392,6 +3411,10 @@ class Vpn5gHomeViewModel(application: Application) : AndroidViewModel(applicatio
                 )
             }
             refreshSelection()
+            // v1.1.44: surface a device-binding sign-out — placed
+            // AFTER the update, which re-publishes the (now stale)
+            // local session email.
+            applyDeviceBoundElsewhere()
         }
     }
 
@@ -3416,6 +3439,38 @@ class Vpn5gHomeViewModel(application: Application) : AndroidViewModel(applicatio
                 isGift = false,
                 giftRemainingHours = 0L,
                 volumeConsumedBytes = 0L,
+            )
+        }
+    }
+
+    /**
+     * Surfaces a device-binding sign-out (v1.1.44): when a
+     * subscription refresh found this email bound to another device,
+     * the refresh already signed the session out; this syncs the UI
+     * to signed-out and shows the reason once as a dialog. No-op
+     * when the flag is not set. Called after every subscription
+     * refresh. A live tunnel is deliberately left alone (the app
+     * never cuts the tunnel itself); the next connect re-evaluates
+     * the tier as a free user.
+     */
+    private fun applyDeviceBoundElsewhere() {
+        if (!Vpn5gAuthService.takeDeviceBoundElsewhere()) return
+        // The volume counter belongs to the signed-out account's
+        // grant — same as signOut() above.
+        Vpn5gVolumeStore.clear()
+        _uiState.update {
+            it.copy(
+                signedInEmail = null,
+                userSubscription = null,
+                isSubscriber = false,
+                isGift = false,
+                giftRemainingHours = 0L,
+                volumeConsumedBytes = 0L,
+                remoteMessage = Vpn5gRemoteMessageUi(
+                    title = "",
+                    text = getApplication<Application>()
+                        .getString(R.string.vpn5g_device_bound_elsewhere),
+                ),
             )
         }
     }
@@ -3588,6 +3643,7 @@ class Vpn5gHomeViewModel(application: Application) : AndroidViewModel(applicatio
             }.getOrElse { _uiState.value.countries }
             _uiState.update {
                 it.copy(
+                    deviceId = Vpn5gAuthService.deviceId(),
                     userSubscription = effective,
                     isSubscriber = if (tamperDetected) {
                         false
@@ -3611,6 +3667,10 @@ class Vpn5gHomeViewModel(application: Application) : AndroidViewModel(applicatio
                 )
             }
             refreshSelection()
+            // v1.1.44: surface a device-binding sign-out — placed
+            // AFTER the update, which re-publishes the just-granted
+            // floor even when the refresh signed the session out.
+            applyDeviceBoundElsewhere()
         }
     }
 
@@ -3652,6 +3712,7 @@ class Vpn5gHomeViewModel(application: Application) : AndroidViewModel(applicatio
             }.getOrElse { _uiState.value.countries }
             _uiState.update {
                 it.copy(
+                    deviceId = Vpn5gAuthService.deviceId(),
                     userSubscription = effective,
                     isSubscriber = if (tamperDetected) {
                         false
@@ -3675,6 +3736,9 @@ class Vpn5gHomeViewModel(application: Application) : AndroidViewModel(applicatio
                 )
             }
             refreshSelection()
+            // v1.1.44: surface a device-binding sign-out, if the
+            // refresh just signed the session out.
+            applyDeviceBoundElsewhere()
         }
     }
 
@@ -3945,6 +4009,10 @@ class Vpn5gHomeViewModel(application: Application) : AndroidViewModel(applicatio
                         "invalid_email" -> Vpn5gPromoStatus.INVALID_EMAIL
                         // v1.1.20: the email never registered.
                         "no_registration" -> Vpn5gPromoStatus.NO_REGISTRATION
+                        // v1.1.44: the device guard — this email is
+                        // bound to another device; the code was NOT
+                        // burned server-side.
+                        "device_mismatch" -> Vpn5gPromoStatus.DEVICE_MISMATCH
                         else -> Vpn5gPromoStatus.INVALID
                     }
                     setStatus(status)
@@ -5853,6 +5921,19 @@ class Vpn5gMainActivity : HelperBaseComponentActivity() {
                             onOpenAuth = { destination = Vpn5gDestination.AUTH },
                             onSignOut = { viewModel.signOut() },
                             onOpenUrl = { url -> Utils.openUri(this@Vpn5gMainActivity, url) },
+                            // v1.1.44: copy the device ID (text + toast,
+                            // mirroring onCopyText above).
+                            onCopyDeviceId = { text, toast ->
+                                val clipboard =
+                                    getSystemService(Context.CLIPBOARD_SERVICE)
+                                        as ClipboardManager
+                                clipboard.setPrimaryClip(
+                                    ClipData.newPlainText("vpn5g", text)
+                                )
+                                Toast.makeText(
+                                    this@Vpn5gMainActivity, toast, Toast.LENGTH_SHORT
+                                ).show()
+                            },
                             onOpenPerAppBypass = {
                                 startActivity(
                                     Intent(

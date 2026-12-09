@@ -3,6 +3,8 @@ package com.v2ray.ang.handler.vpn5g
 import com.v2ray.ang.AppConfig
 import com.v2ray.ang.handler.MmkvManager
 import com.v2ray.ang.handler.vpn5g.Vpn5gConstants.KEY_AUTH_SESSION_JSON
+import com.v2ray.ang.handler.vpn5g.Vpn5gConstants.KEY_DEVICE_BOUND_ELSEWHERE
+import com.v2ray.ang.handler.vpn5g.Vpn5gConstants.KEY_DEVICE_ID
 import com.v2ray.ang.util.JsonUtil
 import com.v2ray.ang.util.LogUtil
 import kotlinx.coroutines.Dispatchers
@@ -11,6 +13,7 @@ import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
+import java.util.UUID
 import java.util.concurrent.TimeUnit
 
 /**
@@ -144,6 +147,100 @@ object Vpn5gAuthService {
         Vpn5gSubscriptionStatus.clearCached()
     }
 
+    /**
+     * This install's device fingerprint (v1.1.44, single-device
+     * binding): a random UUID generated once on first run and
+     * persisted in MMKV. Never ANDROID_ID (it changes on factory
+     * reset) and never MAC/serial (privacy). Per-install, NOT
+     * per-account — sign-out never clears or regenerates it.
+     */
+    fun deviceId(): String {
+        val stored = MmkvManager.decodeSettingsString(KEY_DEVICE_ID)
+        if (!stored.isNullOrBlank()) return stored.trim()
+        val fresh = UUID.randomUUID().toString()
+        MmkvManager.encodeSettings(KEY_DEVICE_ID, fresh)
+        return fresh
+    }
+
+    /**
+     * Marks that the server just said this email is bound to another
+     * device (v1.1.44): the subscription refresh signed the session
+     * out and the UI must show why once. Read-and-cleared by
+     * [takeDeviceBoundElsewhere].
+     */
+    fun markDeviceBoundElsewhere() {
+        MmkvManager.encodeSettings(KEY_DEVICE_BOUND_ELSEWHERE, "1")
+    }
+
+    /** True once when [markDeviceBoundElsewhere] was set, then cleared. */
+    fun takeDeviceBoundElsewhere(): Boolean {
+        val flagged = MmkvManager.decodeSettingsString(KEY_DEVICE_BOUND_ELSEWHERE)
+        if (flagged.isNullOrBlank()) return false
+        MmkvManager.encodeSettings(KEY_DEVICE_BOUND_ELSEWHERE, "")
+        return true
+    }
+
+    /**
+     * Binds [email] to this device server-side (PostgREST RPC
+     * `bind_device`, v1.1.44). Returns the server's status
+     * (`ok | bound | bound_to_other_device | seats_full`), or null on
+     * any failure — including 404 when the binding SQL has not been
+     * run yet. Best effort by design: a failure never blocks sign-in,
+     * sign-up or a connect; the subscription refresh retries the bind
+     * while the server answers `unbound`. Never throws.
+     */
+    suspend fun bindDevice(email: String): String? {
+        val normalized = Vpn5gEmailPolicy.normalize(email)
+        if (normalized.isBlank()) return null
+        val result = postRaw(
+            path = "/rest/v1/rpc/bind_device",
+            body = """{"p_email":"${jsonEscape(normalized)}","p_device":"${jsonEscape(deviceId())}","p_type":"phone"}""",
+        ) ?: return null
+        if (result.first !in 200..299) {
+            LogUtil.e(
+                AppConfig.TAG,
+                "Vpn5gAuthService: bind_device HTTP ${result.first}",
+            )
+            return null
+        }
+        return parseBindDeviceResult(result.second)
+    }
+
+    /**
+     * Parses a `bind_device` response: PostgREST returns the bare
+     * text value as a JSON string (`"ok"`), possibly with
+     * whitespace. Only the four documented statuses are accepted;
+     * anything else is null (unparsable). Pure, JVM-tested.
+     */
+    internal fun parseBindDeviceResult(body: String): String? {
+        val value = body.trim().trim('"').trim().lowercase()
+        return when (value) {
+            "ok", "bound", "bound_to_other_device", "seats_full" -> value
+            else -> null
+        }
+    }
+
+    /**
+     * True only when the server's device verdict says this email is
+     * bound to ANOTHER device (v1.1.44). ONLY the two explicit
+     * statuses count — a bare `device_ok = false` with no status
+     * (the v3 function answers that for an email with NO
+     * registrations row) is NOT "bound elsewhere" and must never
+     * sign anyone out. Pure, JVM-tested.
+     */
+    internal fun isDeviceBoundElsewhere(deviceStatus: String?): Boolean {
+        return deviceStatus == "bound_to_other_device" || deviceStatus == "seats_full"
+    }
+
+    /**
+     * True when the server says no device is bound yet (v1.1.44):
+     * the seat is free and this device should claim it. Pure,
+     * JVM-tested.
+     */
+    internal fun shouldBindDevice(deviceStatus: String?): Boolean {
+        return deviceStatus == "unbound"
+    }
+
     private fun saveSession(session: Vpn5gAuthSession) {
         // v1.1.25: only the canonical (lowercase) email is ever stored.
         val normalized = session.copy(
@@ -256,6 +353,11 @@ object Vpn5gAuthService {
                         // registration row so the per-user subscription
                         // lookup can see it. Best effort only.
                         linkUserIdBestEffort(session)
+                        // v1.1.44: claim this device's seat for the
+                        // account (first login binds). Best effort —
+                        // the subscription refresh retries while the
+                        // server answers `unbound`.
+                        runCatching { bindDevice(email) }
                         // v1.1.30: referral — when this signup arrived
                         // through someone's share link, report it so
                         // the server credits both sides 1 GB. Best
@@ -294,6 +396,11 @@ object Vpn5gAuthService {
                         // registered before the migration get linked
                         // on the next sign-in).
                         linkUserIdBestEffort(session)
+                        // v1.1.44: claim this device's seat for the
+                        // account (first login binds). Best effort —
+                        // the subscription refresh retries while the
+                        // server answers `unbound`.
+                        runCatching { bindDevice(email) }
                         AuthResult.SignedIn(session)
                     } ?: AuthResult.Error("password_login_failed")
                 } else {
@@ -507,10 +614,29 @@ object Vpn5gAuthService {
      * never silent.
      */
     suspend fun validateAndRedeemCode(code: String, email: String): CodeServerResult {
-        val result = postRaw(
+        val normalizedEmail = Vpn5gEmailPolicy.normalize(email)
+        val upperCode = code.trim().uppercase()
+        // v1.1.44: the device guard runs server-side when the
+        // binding SQL is applied — the redeem carries this device,
+        // and a bound-elsewhere account answers `device_mismatch`
+        // WITHOUT burning the code. When the SQL is not applied yet
+        // the device-aware call 404s and the plain call below is
+        // used instead, so redeeming works exactly as in 1.1.43.
+        val deviceResult = postRaw(
             path = "/rest/v1/rpc/validate_and_redeem_code",
-            body = """{"p_code":"${jsonEscape(code.trim().uppercase())}","p_email":"${jsonEscape(Vpn5gEmailPolicy.normalize(email))}"}""",
-        ) ?: return CodeServerResult.Unavailable
+            body = """{"p_code":"${jsonEscape(upperCode)}","p_email":"${jsonEscape(normalizedEmail)}","p_device":"${jsonEscape(deviceId())}","p_device_type":"phone"}""",
+        )
+        if (deviceResult != null && deviceResult.first in 200..299) {
+            return parseCodeServerResult(deviceResult.second)
+        }
+        val result = if (deviceResult != null && deviceResult.first == 404) {
+            postRaw(
+                path = "/rest/v1/rpc/validate_and_redeem_code",
+                body = """{"p_code":"${jsonEscape(upperCode)}","p_email":"${jsonEscape(normalizedEmail)}"}""",
+            ) ?: return CodeServerResult.Unavailable
+        } else {
+            deviceResult ?: return CodeServerResult.Unavailable
+        }
         if (result.first !in 200..299) {
             LogUtil.e(
                 AppConfig.TAG,
@@ -564,6 +690,9 @@ object Vpn5gAuthService {
                 }
                 "unknown", "already_used", "expired", "exhausted", "not_yours" ->
                     CodeServerResult.Rejected(status)
+                // v1.1.44: the device guard — this email is bound to
+                // another device, so the code was NOT burned.
+                "device_mismatch" -> CodeServerResult.Rejected("device_mismatch")
                 // v1.1.19: the live function answers "already_redeemed"
                 // (not "already_used") — same meaning, mapped to the
                 // existing recovery status.
@@ -594,6 +723,8 @@ object Vpn5gAuthService {
             "not_found" -> CodeServerResult.Rejected("unknown")
             "already_used", "expired", "exhausted", "not_yours" ->
                 CodeServerResult.Rejected(reason)
+            // v1.1.44: the device guard (real server shape).
+            "device_mismatch" -> CodeServerResult.Rejected("device_mismatch")
             // v1.1.19: the live function's own reason spellings.
             "already_redeemed" -> CodeServerResult.Rejected("already_used")
             "invalid_email" -> CodeServerResult.Rejected("invalid_email")
@@ -779,12 +910,31 @@ object Vpn5gAuthService {
      * throws. Until the bot implements the function every call
      * returns [ServerSubscriptionResult.Unavailable] and the app
      * keeps its existing caches.
+     * v1.1.44: the call carries this device (`p_device`,
+     * `p_device_type: "phone"`) so the server can also answer the
+     * device verdict (`device_ok` / `device_status` / `seats`, see
+     * [parseServerSubscription]). When the device-aware function is
+     * not deployed yet (binding SQL not run) the call 404s and the
+     * plain v2 call below is used instead — server truth is not
+     * lost, the device check simply does not apply yet.
      */
     suspend fun fetchServerSubscription(email: String): ServerSubscriptionResult {
-        val result = postRaw(
+        val normalizedEmail = Vpn5gEmailPolicy.normalize(email)
+        val deviceResult = postRaw(
             path = "/rest/v1/rpc/get_subscription_status",
-            body = """{"p_email":"${jsonEscape(Vpn5gEmailPolicy.normalize(email))}"}""",
-        ) ?: return ServerSubscriptionResult.Unavailable
+            body = """{"p_email":"${jsonEscape(normalizedEmail)}","p_device":"${jsonEscape(deviceId())}","p_device_type":"phone"}""",
+        )
+        if (deviceResult != null && deviceResult.first in 200..299) {
+            return parseServerSubscription(deviceResult.second)
+        }
+        val result = if (deviceResult != null && deviceResult.first == 404) {
+            postRaw(
+                path = "/rest/v1/rpc/get_subscription_status",
+                body = """{"p_email":"${jsonEscape(normalizedEmail)}"}""",
+            ) ?: return ServerSubscriptionResult.Unavailable
+        } else {
+            deviceResult ?: return ServerSubscriptionResult.Unavailable
+        }
         if (result.first !in 200..299) {
             LogUtil.e(
                 AppConfig.TAG,
@@ -801,6 +951,11 @@ object Vpn5gAuthService {
      * or `{"status":"none"}`. Pure, JVM-tested. An unrecognised body
      * is [ServerSubscriptionResult.Unavailable] (keep the cache),
      * never a false grant or a false denial.
+     * v1.1.44: the v3 function also answers `device_ok` (bool),
+     * `device_status` (`ok | unbound | bound_to_other_device |
+     * `seats_full` | `exempt`) and `seats` (int); a v2 answer has
+     * none of them and they parse as null. The response may be a
+     * bare object or a one-row array — the regexes read either.
      */
     internal fun parseServerSubscription(body: String): ServerSubscriptionResult {
         val trimmed = body.trim()
@@ -818,11 +973,27 @@ object Vpn5gAuthService {
         val expiresRaw = Regex("\"expires_at\"\\s*:\\s*\"([^\"]+)\"")
             .find(trimmed)?.groupValues?.get(1)
         val expiresAt = expiresRaw?.let { Vpn5gSubscriptionStatus.parseIsoToEpoch(it) }
+        val deviceOk = when (
+            Regex("\"device_ok\"\\s*:\\s*(true|false)")
+                .find(trimmed)?.groupValues?.get(1)?.lowercase()
+        ) {
+            "true" -> true
+            "false" -> false
+            else -> null
+        }
+        val deviceStatus = Regex("\"device_status\"\\s*:\\s*\"([^\"]*)\"")
+            .find(trimmed)?.groupValues?.get(1)?.trim()?.lowercase()
+            ?.takeIf { it.isNotBlank() }
+        val seats = Regex("\"seats\"\\s*:\\s*([0-9]+)")
+            .find(trimmed)?.groupValues?.get(1)?.toIntOrNull()
         return ServerSubscriptionResult.Found(
             Vpn5gSubscriptionStatus.Vpn5gUserSubscription(
                 status = status,
                 expiresAtEpochSeconds = expiresAt,
                 plan = plan,
+                deviceOk = deviceOk,
+                deviceStatus = deviceStatus,
+                seats = seats,
             )
         )
     }
