@@ -155,11 +155,13 @@ fun Vpn5gProfileScreen(
                                 fontSize = 13.sp,
                                 modifier = Modifier.weight(1f),
                             )
+                            // Resolved here, in the @Composable body:
+                            // stringResource cannot be called from the
+                            // onClick lambda (not a @Composable context).
+                            val copiedMessage =
+                                stringResource(R.string.vpn5g_device_id_copied)
                             TextButton(onClick = {
-                                onCopyDeviceId(
-                                    deviceId,
-                                    stringResource(R.string.vpn5g_device_id_copied),
-                                )
+                                onCopyDeviceId(deviceId, copiedMessage)
                             }) {
                                 Text(
                                     text = stringResource(R.string.vpn5g_copy),
